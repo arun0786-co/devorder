@@ -67,4 +67,4 @@ run_pilot uses mps when available. on the shared mac it must run under the heavy
 
 ## status
 
-pilot done for 4 of 5 schedules x 2 seeds (late_only not run). the kill criterion triggered: developmental minus dose-matched shuffled shape bias is within seed and probe noise, and developmental is worse, not better, under blur and low contrast right after the diet. pilot numbers only; details in docs/results.md.
+pilot done for all 5 schedules x 2 seeds. the kill criterion triggered: developmental minus dose-matched shuffled shape bias is within seed and probe noise, and developmental is worse, not better, under blur and low contrast right after the diet. the late_only control does not change that: right after the diet a quarter of the dose given late gives about the same numbers as the full ramp, and after 6 clean epochs late_only is back to clean. pilot numbers only; details in docs/results.md.
