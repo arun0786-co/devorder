@@ -34,7 +34,7 @@ one training step (batch 256, degrade plus forward and backward, 4 threads) take
 
 the pilot (5 schedules x 2 seeds x (6 + 6) epochs on mps) has **not** run. no pilot numbers exist yet.
 
-on this shared mac a run on mps needs the heavy-job lock (`mkdir .../scratchpad/heavy.lock`). the lock directory was created at 05:07 by another project's run (lookmap) whose process is gone; its own status file says it was left behind with no process holding it. the wrapper below waited for it from 10:02 to the 90 min limit and never got it. the lock was not removed by this repo, because it belongs to another job and the rule is to wait, not to break it.
+on this shared mac a run on mps needs the heavy-job lock (`mkdir .../scratchpad/heavy.lock`). the lock directory was created at 05:07 by another project's run (lookmap) whose process is gone; its own status file says it was left behind with no process holding it. the wrapper below waited for it from 10:02 to 11:53 (over the 90 min limit) and never got it; the wait was then stopped. the lock was not removed by this repo, because it belongs to another job and the rule is to wait, not to break it.
 
 wrapper used (kept outside the repo, in the session scratchpad):
 
