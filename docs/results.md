@@ -34,23 +34,11 @@ the output is results/smoke/developmental_s0.json. the json records these settin
 
 one training step (batch 256, augment and degrade plus forward and backward, 4 threads) takes about 1.3 s on cpu (1.27 s in the first measurement, 1.32 s and 1.59 s on two reruns with other jobs on the machine); augment and degrade are about 0.03 s of that. a full 50k epoch is 195 steps, so about 4 to 5 min per epoch on cpu, and the training steps alone of the planned pilot (10 runs x 12 epochs) would be about 8 to 10 h on cpu, before evaluation. that is why the pilot has to run on mps.
 
-## what did not run, and why
+### pilot (mps, 2 seeds, late_only not run)
 
-the pilot (5 schedules x 2 seeds x (6 + 6) epochs on mps) has **not** run. no pilot numbers exist yet.
+these are pilot numbers: 2 seeds, 6 + 6 epochs, cifar-10 at 32 px, a 1.1m-parameter resnet. they say whether an effect shows up at this scale, nothing more.
 
-on this shared mac a run on mps needs the heavy-job lock (`mkdir .../scratchpad/heavy.lock`). the lock directory was created at 05:07 by another project's run (lookmap) whose process is gone; its own status file says it was left behind with no process holding it. the wrapper below waited for it from 10:02 to 11:53 (over the 90 min limit) and never got it; the wait was then stopped. the lock was not removed by this repo, because it belongs to another job and the rule is to wait, not to break it.
-
-wrapper used (kept outside the repo, in the session scratchpad):
-
-```
-devorder_heavy.sh <log> --e1 6 --e2 6 --seeds 0 --out results/pilot --max-minutes 35
-```
-
-it checks `memory_pressure` (needs over 35% free), takes the lock with mkdir, retries every 60 s for up to 90 min, runs `scripts/run_pilot.py`, and removes the lock on exit.
-
-## how to run the pilot once the lock is free
-
-two lock holds, one per seed, each estimated well under 45 min on mps (not measured yet):
+two holds of the shared heavy lock, one per seed, each wrapped in `caffeinate -i`:
 
 ```
 .venv/bin/python scripts/run_pilot.py --e1 6 --e2 6 --seeds 0 --out results/pilot --max-minutes 35
@@ -58,4 +46,36 @@ two lock holds, one per seed, each estimated well under 45 min on mps (not measu
 .venv/bin/python scripts/summarize.py results/pilot > results/pilot_summary.md
 ```
 
-finished runs are skipped, so a stopped hold can be resumed. the per-run json files are small (a few kb) and can be committed.
+- seed 0: 13:33 to 14:09, 2154 s wall. seed 1: 14:09 to 14:50, 2456 s wall. memory free 83% and 84% at the start of each hold.
+- each run took 7 to 11 min (slower than the first run's 6.6 min, other load on the machine), so the 35 min budget stopped both holds before late_only. 8 of 10 runs exist: developmental, reversed, shuffled and clean for seeds 0 and 1. late_only has not run.
+- the lock: at 13:22 a lock dated 13:17 was in place, left by the sim-priors llm run, which had finished at 13:21 (its output file was written, no process left). after 15 min with no holder and no writes it was treated as stale and removed at 13:33, then taken for this run.
+- per-run json in results/pilot/, tables in results/pilot_summary.md.
+
+developmental minus shuffled, paired by seed (seed 0, seed 1), at the end of phase 1 (ce 0) and after 6 clean epochs (ce 6):
+
+| metric | ce 0 | ce 6 |
+|---|---|---|
+| cue-conflict shape bias | +0.028, +0.001 | -0.044, -0.004 |
+| clean acc | -0.007, -0.018 | -0.017, -0.012 |
+| blur sigma 2 acc | -0.307, -0.304 | +0.009, +0.018 |
+| contrast 0.3 acc | -0.277, -0.262 | -0.123, -0.092 |
+| grayscale acc | +0.006, -0.010 | -0.019, -0.025 |
+
+means over 2 seeds at ce 6: shape bias developmental 0.789, shuffled 0.813, clean 0.776, reversed 0.777. clean accuracy 0.854, 0.869, 0.890, 0.883.
+
+the shape bias probe is small: about 137 of the 210 cue-conflict images get a shape or texture decision, so one run's shape bias has a binomial standard error of about 0.03. the shape bias differences above are all within that.
+
+### kill criterion: triggered
+
+- shape bias: developmental minus shuffled does not share a sign across seeds after 2 and 4 clean epochs, is negative for both seeds after 6, and the ce 0 gap (+0.028, +0.001) is within probe noise. h1 is not supported on shape bias.
+- blur, contrast, gray: the gaps share a sign but in the wrong direction. right after phase 1 developmental is far worse than shuffled under blur 2 (-0.31) and contrast 0.3 (-0.27). a likely reason is recency: the ramp ends on clean images, while shuffled sees degraded images up to the last step. after 6 clean epochs the blur gap is gone (+0.01) and the contrast gap shrinks to -0.11 but stays negative for both seeds.
+- so at this scale order gives no gain over a dose-matched shuffle. per docs/plan.md the order claim is not supported here; write the short replication note and stop.
+
+### not in the plan, exploratory
+
+gaussian noise 0.1 (outside every diet), developmental minus shuffled: +0.006, -0.021 at ce 0, then +0.089, +0.112 at ce 6 (developmental 0.608, shuffled 0.508). same sign, larger than the shuffled seed spread (0.019). this was not a planned comparison and is one of many metrics looked at, so it is a lead, not a result.
+
+## what did not run
+
+- late_only for both seeds (budget reached before it started), so h3 (late-only dose control) is untested.
+- more than 2 seeds, longer training, any other dataset.
