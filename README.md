@@ -67,4 +67,4 @@ run_pilot uses mps when available. on the shared mac it must run under the heavy
 
 ## status
 
-see docs/results.md.
+pilot done for 4 of 5 schedules x 2 seeds (late_only not run). the kill criterion triggered: developmental minus dose-matched shuffled shape bias is within seed and probe noise, and developmental is worse, not better, under blur and low contrast right after the diet. pilot numbers only; details in docs/results.md.
