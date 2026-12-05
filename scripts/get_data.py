@@ -6,6 +6,7 @@ cue-conflict only images whose texture class is also one of the 7.
 """
 import argparse
 import json
+import subprocess
 import sys
 import urllib.request
 from pathlib import Path
@@ -28,16 +29,22 @@ def want(path: str) -> bool:
     return parts[3].endswith(".png")
 
 
-def fetch(url: str, out: Path, tries: int = 4, timeout: float = 20.0):
-    for k in range(tries):
-        try:
-            with urllib.request.urlopen(url, timeout=timeout) as r:
-                body = r.read()
-            out.write_bytes(body)
-            return
-        except OSError as e:
-            print(f"retry {k + 1} {url}: {e}")
-    raise RuntimeError(f"failed: {url}")
+def fetch_many(pairs: list[tuple[str, Path]], timeout: float = 60.0):
+    """one curl process for all files so the connection is reused. on this machine
+    each new tls connection to raw.githubusercontent.com took ~15 s, and python's
+    urllib stalled for minutes per file."""
+    if not pairs:
+        return
+    cfg = "".join(f'url = "{u}"\noutput = "{o}"\n' for u, o in pairs)
+    for o in {o.parent for _, o in pairs}:
+        o.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run(["curl", "-sSfL", "--retry", "3", "--max-time", str(timeout), "-K", "-"],
+                       input=cfg, text=True)
+    bad = [o for _, o in pairs if not o.exists() or o.stat().st_size == 0]
+    for o in bad:
+        o.unlink(missing_ok=True)
+    if r.returncode or bad:
+        raise RuntimeError(f"curl exit {r.returncode}, {len(bad)} files missing; rerun to resume")
 
 
 MANIFEST = Path(__file__).with_name("geirhos_manifest.txt")
@@ -57,15 +64,12 @@ def list_files() -> list[str]:
 
 def get_geirhos(dst: Path):
     files = list_files()
-    for i, p in enumerate(files):
-        out = dst / p.removeprefix("stimuli/")
-        if out.exists():
-            continue
-        out.parent.mkdir(parents=True, exist_ok=True)
-        fetch(f"https://raw.githubusercontent.com/{REPO}/{SHA}/{p}", out)
-        if i % 100 == 0:
-            print(f"geirhos {i}/{len(files)}")
-    print(f"geirhos: {len(files)} files in {dst}")
+    todo = [(f"https://raw.githubusercontent.com/{REPO}/{SHA}/{p}", dst / p.removeprefix("stimuli/"))
+            for p in files]
+    todo = [(u, o) for u, o in todo if not o.exists()]
+    print(f"geirhos: {len(files)} files, {len(todo)} to fetch", flush=True)
+    fetch_many(todo)
+    print(f"geirhos: done, {dst}")
 
 
 def main():
