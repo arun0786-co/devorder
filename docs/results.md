@@ -14,21 +14,25 @@ updated 2026-12-05.
 
 ### data
 
-`scripts/get_data.py --root data` fetched cifar-10 (torchvision, md5 checked, 163 mb archive, 340 mb on disk with the extracted batches) and 350 geirhos stimuli (22 mb): cue-conflict, filled silhouettes and edges for the 7 classes that map to cifar-10. 210 cue-conflict images have both shape and texture in the mapped classes and differ in class; those are the shape bias probe.
+`scripts/get_data.py --root data` fetched cifar-10 (torchvision, md5 checked, 170 mb (163 mib) archive, 340 mib on disk with the extracted batches) and 350 geirhos stimuli (22 mb): cue-conflict, filled silhouettes and edges for the 7 classes that map to cifar-10. 210 cue-conflict images have both shape and texture in the mapped classes and differ in class; those are the shape bias probe.
 
 ### cpu smoke run (not a pilot)
 
-run earlier in the session; the json records these settings, the exact command line was not logged:
+the output is results/smoke/developmental_s0.json. the json records these settings; the exact command line was not logged, but it matches:
 
 ```
-.venv/bin/python scripts/run_pilot.py --e1 1 --e2 2 --seeds 0 --schedules developmental --subset 512 --device cpu --out <scratch dir>
+.venv/bin/python scripts/run_pilot.py --e1 1 --e2 2 --seeds 0 --schedules developmental --subset 512 --device cpu --out results/smoke
 ```
 
 512 training images, 1 + 2 epochs. it only checks that the loop, evaluation and json output work. accuracy is at chance (clean 0.103 after phase 1, 0.158 after 2 clean epochs), so the numbers mean nothing. it took 291 s, almost all of it evaluation on the full 10k test set under 6 corruptions.
 
 ### cpu timing
 
-one training step (batch 256, degrade plus forward and backward, 4 threads) takes about 1.27 s on cpu; degradation is about 0.02 s of that. a full 50k epoch is 195 steps, so about 4 min per epoch on cpu, and the planned pilot (10 runs x 12 epochs) would be about 8 h on cpu. that is why the pilot has to run on mps.
+```
+.venv/bin/python scripts/time_step.py
+```
+
+one training step (batch 256, augment and degrade plus forward and backward, 4 threads) takes about 1.3 s on cpu (1.27 s in the first measurement, 1.32 s and 1.59 s on two reruns with other jobs on the machine); augment and degrade are about 0.03 s of that. a full 50k epoch is 195 steps, so about 4 to 5 min per epoch on cpu, and the training steps alone of the planned pilot (10 runs x 12 epochs) would be about 8 to 10 h on cpu, before evaluation. that is why the pilot has to run on mps.
 
 ## what did not run, and why
 
