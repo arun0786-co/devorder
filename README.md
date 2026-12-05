@@ -17,7 +17,7 @@ curriculum-from-infancy papers compare a developmental schedule with reversed an
 - katzhendler and weinshall, blurred images lead to bad local minima (2019), a critique of the above. https://arxiv.org/abs/1901.10788
 - jang and tong, improved modeling of human vision by incorporating robustness to blur in cnns (nat. comm. 2024): mixing blurred and clear images, not ordering them. https://www.ncbi.nlm.nih.gov/pmc/articles/PMC10915141/
 - yoshihara, fukiage, nishida (frontiers in psychology 2023): mixed blur training, not blur-to-sharp order, gave human-like blur robustness. https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2023.1047694/pdf
-- vogelsang et al., impact of early visual experience on later usage of color cues (science 2024). https://news.mit.edu/2024/study-explains-why-brain-robustly-recognizes-images-even-without-color-0523
+- vogelsang et al., impact of early visual experience on later usage of color cues (science 2024). https://doi.org/10.1126/science.adk9587
 - achille, rovere, soatto, critical learning periods in deep networks (iclr 2019). https://arxiv.org/abs/1711.08856
 - geirhos et al., imagenet-trained cnns are biased towards texture (iclr 2019), source of the cue-conflict test. https://arxiv.org/abs/1811.12231, stimuli https://github.com/rgeirhos/texture-vs-shape (cc by 4.0)
 
