@@ -42,21 +42,28 @@ def main():
         rows = by[(s, ce)]
         cells = [fmt([rows[k][key] for k in sorted(rows)]) for key in KEYS]
         print(f"| {s} | {ce} | {len(rows)} | " + " | ".join(cells) + " |")
-    print("\n## developmental minus shuffled, paired by seed\n")
-    print("| ce | metric | per-seed diffs | mean | shuffled seed sd |")
+    pairs = [("developmental", "shuffled"), ("developmental", "late_only"), ("late_only", "clean")]
+    for a, b in pairs:
+        if not any(s == a for (s, ce) in by) or not any(s == b for (s, ce) in by):
+            continue
+        paired(by, a, b)
+
+
+def paired(by, a, b):
+    print(f"\n## {a} minus {b}, paired by seed\n")
+    print(f"| ce | metric | per-seed diffs | mean | {b} seed sd |")
     print("|---|---|---|---|---|")
-    ces = sorted({ce for (s, ce) in by if s == "developmental"})
+    ces = sorted({ce for (s, ce) in by if s == a})
     for ce in ces:
-        dv, sh = by.get(("developmental", ce), {}), by.get(("shuffled", ce), {})
-        seeds = sorted(set(dv) & set(sh))
+        av, bv = by.get((a, ce), {}), by.get((b, ce), {})
+        seeds = sorted(set(av) & set(bv))
         if not seeds:
             continue
         for key in ("cc_shape_bias", "acc_clean", "acc_blur2", "acc_contrast03", "acc_gray"):
-            diffs = [dv[k][key] - sh[k][key] for k in seeds]
-            sd = st.stdev([sh[k][key] for k in seeds]) if len(seeds) > 1 else float("nan")
+            diffs = [av[k][key] - bv[k][key] for k in seeds]
+            sd = st.stdev([bv[k][key] for k in seeds]) if len(seeds) > 1 else float("nan")
             print(f"| {ce} | {key} | {', '.join(f'{x:+.3f}' for x in diffs)} | "
                   f"{st.mean(diffs):+.3f} | {sd:.3f} |")
-
 
 if __name__ == "__main__":
     main()
