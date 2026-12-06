@@ -1,5 +1,9 @@
 # devorder
 
+## verdict
+
+at toy scale (cifar-10, 32 px, a 1.1m-parameter resnet, 2 seeds, pilot only), developmental order gives no gain over the same degradation dose in shuffled order. the kill criterion triggered and the project stops. developmental minus dose-matched shuffled shape bias is within probe noise (+0.028, +0.001 right after the diet; -0.044, -0.004 after 6 clean epochs), and developmental is worse under blur and low contrast right after the diet. a quarter of the dose given late (late_only) matches the full ramp right after the diet and is back to clean after 6 clean epochs. one unplanned metric (gaussian noise accuracy after the clean phase, +0.089, +0.112 over shuffled) is a lead only. the write-up is docs/note.md.
+
 a small replication note: when a network is trained on blurry, low-contrast, grayscale images that sharpen over training ("developmental order"), is the benefit from the order, or just from the amount of degradation it saw? and does it last once training goes on with clean images?
 
 this is not a new question. the main claim, that developmental order helps, was published in 2025-2026 (see below). this repo only tests the order vs dose vs persistence split at toy scale (cifar-10, 32 px, a 1.1m-parameter resnet) on one shared laptop.
@@ -64,7 +68,8 @@ run_pilot uses mps when available. on the shared mac it must run under the heavy
 - src/devorder/data.py, metrics.py: cifar-10, geirhos probes, shape bias restricted to the 7 mapped classes.
 - docs/plan.md: hypotheses, kill criterion, scope.
 - docs/results.md: what ran and what did not.
+- docs/note.md: the replication note (question, prior work, setup, results, limits, verdict).
 
 ## status
 
-pilot done for all 5 schedules x 2 seeds. the kill criterion triggered: developmental minus dose-matched shuffled shape bias is within seed and probe noise, and developmental is worse, not better, under blur and low contrast right after the diet. the late_only control does not change that: right after the diet a quarter of the dose given late gives about the same numbers as the full ramp, and after 6 clean epochs late_only is back to clean. pilot numbers only; details in docs/results.md.
+pilot done for all 5 schedules x 2 seeds. the kill criterion triggered: developmental minus dose-matched shuffled shape bias is within seed and probe noise, and developmental is worse, not better, under blur and low contrast right after the diet. the late_only control does not change that: right after the diet a quarter of the dose given late gives about the same numbers as the full ramp, and after 6 clean epochs late_only is back to clean. pilot numbers only; details in docs/results.md, write-up in docs/note.md. no further runs are planned.
