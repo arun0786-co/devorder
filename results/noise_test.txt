@@ -1,0 +1,13 @@
+hn: developmental - shuffled, acc_noise01 at ce 6, 8 seeds
+  per seed: s2 +0.063, s3 +0.049, s4 +0.049, s5 +0.073, s6 +0.090, s7 +0.065, s8 +0.035, s9 +0.011
+  mean +0.054, one-sided paired t p = 0.0002, 95% boot ci [+0.038, +0.069]
+  verdict: supported
+
+exploratory (no test):
+  dev - shuf noise at ce 0: mean +0.012 over 8
+  dev - shuf noise at ce 2: mean +0.024 over 8
+  dev - shuf noise at ce 4: mean +0.051 over 8
+  developmental acc_noise01 ce 6: mean 0.583 (n 8, min 0.554, max 0.608)
+  shuffled acc_noise01 ce 6: mean 0.529 (n 8, min 0.497, max 0.554)
+  late_only acc_noise01 ce 6: mean 0.355 (n 8, min 0.305, max 0.402)
+  clean acc_noise01 ce 6: mean 0.322 (n 8, min 0.270, max 0.378)

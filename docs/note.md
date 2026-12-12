@@ -103,3 +103,29 @@ this comparison was not planned, it is one of many metrics looked at, and it res
 - more than 2 seeds, longer training, any other dataset or model size.
 - a planned test of the noise lead.
 - self-supervised training, temporal continuity, or lu et al.'s fitted curves (out of scope in docs/plan.md).
+
+## addendum 2026-12-12: the noise lead, tested on 8 new seeds
+
+the plan addendum of 2026-12-12 (docs/plan.md, commit 64cb46c, written before the runs) tested the one unplanned pilot signal: after 6 clean epochs, accuracy under gaussian noise 0.1 is higher for developmental than for shuffled. seeds 2 to 9, the same code and 6 + 6 epochs, on rtx 2080 ti (ada array job 127555, about 3 min per run). output of `scripts/noise_test.py results/noise` is in results/noise_test.txt.
+
+**hn is supported.** developmental minus shuffled, acc_noise01 after 6 clean epochs: +0.054 on average, positive in all 8 seeds (+0.011 to +0.090), one-sided paired t p = 0.0002, 95% bootstrap interval +0.038 to +0.069. the effect is about half the pilot's +0.10 (2 seeds, mps). it grows during the clean phase: +0.012 right after the diet, +0.024, +0.051 and +0.054 after 2, 4 and 6 clean epochs.
+
+the rest of the picture, after 6 clean epochs, means over the same 8 seeds (exploratory, no tests):
+
+| metric | developmental | shuffled | late_only | clean | dev minus shuf (seeds > 0) |
+|---|---|---|---|---|---|
+| clean acc | 0.864 | 0.872 | 0.888 | 0.888 | -0.008 (2/8) |
+| gaussian noise 0.1 | 0.583 | 0.529 | 0.355 | 0.322 | +0.054 (8/8) |
+| blur sigma 1 | 0.470 | 0.490 | 0.330 | 0.300 | -0.020 (3/8) |
+| blur sigma 2 | 0.241 | 0.231 | 0.163 | 0.156 | +0.009 (6/8) |
+| contrast 0.3 | 0.575 | 0.675 | 0.656 | 0.648 | -0.100 (0/8) |
+| grayscale | 0.809 | 0.819 | 0.842 | 0.839 | -0.010 (2/8) |
+| cue-conflict shape bias | 0.803 | 0.783 | 0.741 | 0.748 | +0.019 (6/8) |
+
+what this says:
+
+- most of the noise robustness comes from the dose, not the order: both full-dose diets are 21 to 26 points above clean training under noise, and late_only (a quarter of the dose) adds 3. the order adds 5.4 points on top of the dose.
+- the order is not a free gain. the developmental network is 10 points worse than shuffled under low contrast in every seed, which repeats the pilot's -0.11, and slightly worse on clean, gray and mild blur. one reading, not tested: shuffled keeps seeing low-contrast images until the end of the diet, the ramp stops seeing them early.
+- shape bias leans toward developmental (+0.019, 6 of 8) but stays within the probe noise of about 0.04 for one pair. h1 stays not supported.
+
+so the replication note's verdict changes in one place: at this scale, a developmental order of the same degradation dose makes the network more robust to a corruption it never saw (gaussian noise), and that effect grows during later clean training. it costs robustness to low contrast. whether it holds at larger scale, for other unseen corruptions (cifar-10-c) or with lu et al.'s fitted curves was not run.
