@@ -48,3 +48,16 @@ if the gap is clearly positive and survives the clean phase, it only confirms ca
 - idea review: ../ideas-review.md (idea 4, ranked last, verdict drop).
 - idea 2 (illusions, shape vs texture) uses the same geirhos stimuli; see ../arcimboldo-vlm.
 - GATM is the main project; this repo must not take memory from it (heavy-job lock).
+
+## addendum 2026-12-12: planned test of the noise lead (written before any run of seeds 2 to 9)
+
+the pilot (seeds 0, 1) showed, unplanned, that after 6 clean epochs developmental beats shuffled under gaussian noise 0.1 by +0.089 and +0.112 (docs/note.md, "exploratory, not planned"). noise is in no diet, so if real it is transfer of robustness from the order of the diet, not from seeing the corruption. this addendum tests that lead on new seeds. it does not reopen h1 to h3; their verdicts stand.
+
+- hn (primary): at the end of phase 2 (6 clean epochs), acc_noise01 of developmental minus shuffled, paired by seed, is above zero.
+- seeds: 2 to 9 (8 seeds). seeds 0 and 1 made the hypothesis and are excluded from the test.
+- runs: developmental and shuffled (test); late_only and clean at the same seeds (description only, for the dose question). same code, same 6 + 6 epochs, batch 256, evaluations at 0, 2, 4, 6 clean epochs.
+- device: cuda (rtx 2080 ti on ada), unlike the mps pilot. both arms of each pair run on the same device type.
+- decision rule: hn is supported if the mean paired difference is above zero with a one-sided paired t-test p < 0.05 and the 95% bootstrap interval of the mean (10000 resamples of seeds) excludes zero. otherwise not supported, and the lead goes into the note as not replicated.
+- if a run fails, rerun it with the same seed; if it fails again, report the pair as missing and test on the rest.
+- reported without a test: the same difference at 0, 2 and 4 clean epochs; late_only and clean noise accuracy; every other metric, all labelled exploratory.
+- analysis: scripts/noise_test.py, committed with this addendum.

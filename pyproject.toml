@@ -3,7 +3,7 @@ name = "devorder"
 version = "0.0.1"
 description = "order vs dose vs persistence for developmental visual diets, small replication"
 requires-python = ">=3.12"
-dependencies = ["numpy>=1.26", "torch>=2.2", "torchvision>=0.17", "pillow>=10"]
+dependencies = ["numpy>=1.26", "torch>=2.2", "torchvision>=0.17", "pillow>=10", "scipy>=1.11"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
