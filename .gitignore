@@ -8,3 +8,5 @@ runs/
 *.pt
 *.pth
 .bridge/
+docs/journal/*.pdf
+docs/models/*.pdf
