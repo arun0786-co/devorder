@@ -1,0 +1,312 @@
+\chapter{The mathematics of the visual diet and training schedules}
+\dated{written by gemini, 13 December 2026}
+\label{ch:gem-math-diet}
+
+This chapter builds the mathematical and algorithmic pieces of \texttt{devorder} from zero, with worked numerical examples taken directly from the source code and result files. Every symbol, equation, and architectural choice is traced to the file where it lives.
+
+\section{Images, pixel normalisation, and the small ResNet}
+
+A digital colour image of CIFAR-10 (\fn{src/devorder/data.py}) is a three-dimensional grid of numbers with height $32$, width $32$, and $3$ colour channels (red, green, blue), written in tensor shape as $(3, 32, 32)$. Each entry starts as an integer from $0$ to $255$ (\texttt{uint8}). Dividing by $255$ (\fn{src/devorder/train.py}, line 100) maps every pixel intensity into the closed interval $[0, 1]$, where $0$ is black and $1$ is full brightness in that channel.
+
+Before an image enters the neural network, \texttt{normalize} (\fn{src/devorder/train.py}, lines 17--18) shifts and scales each channel $c \in \{\text{R}, \text{G}, \text{B}\}$ using the CIFAR-10 training mean and standard deviation stored in \fn{src/devorder/data.py} (lines 18--19):
+\begin{equation}
+\tilde{x}_{c,i,j} = \frac{x_{c,i,j} - \mu_c}{\sigma_c}, \qquad
+\mu = (0.4914,\; 0.4822,\; 0.4465), \quad
+\sigma = (0.2470,\; 0.2435,\; 0.2616).
+\end{equation}
+Subtracting $\mu_c$ centres the inputs near zero and dividing by $\sigma_c$ puts all three channels on unit spread, so initial gradient steps in training are balanced across red, green, and blue. For a mid-red pixel value $x_{\text{R}} = 0.8000$, normalisation gives $(0.8000 - 0.4914) / 0.2470 = +1.2494$.
+
+The classifier is \texttt{SmallResNet} (\fn{src/devorder/model.py}). A convolutional layer slides a bank of small $3 \times 3$ weight filters across the $32 \times 32$ grid and computes weighted sums of neighbouring pixels. A \emph{residual block} (\texttt{Block} in \fn{src/devorder/model.py}, lines 7--23) computes two convolutions $F(x)$ and adds the block input back: $y = F(x) + x$ (using a $1 \times 1$ linear projection \texttt{short} whenever the channel width doubles or the spatial grid halves via stride $2$). Adding the input back creates a direct path for gradients during backpropagation. In a \emph{pre-activation} block, batch normalisation and the rectified linear unit $\text{ReLU}(z) = \max(0, z)$ sit before each convolution.
+
+\texttt{SmallResNet} has an initial $3 \times 3$ stem convolution with $32$ output channels and three stages of three blocks each with widths $32$, $64$, and $128$, followed by a final batch normalisation layer, global spatial averaging, and a $10$-class linear layer (\fn{src/devorder/model.py}, lines 26--42). Counting every weight and bias tensor in that file gives exactly $1{,}084{,}202$ trainable numbers: $864$ in the stem ($3 \times 32 \times 3 \times 3$), $55{,}680$ in stage $1$ (width $32$), $205{,}504$ in stage $2$ (width $64$, including one $32 \times 64$ shortcut), $820{,}608$ in stage $3$ (width $128$, including one $64 \times 128$ shortcut), $256$ in the final batch normalisation, and $1{,}290$ in the linear head ($128 \times 10 + 10$). The README calls this ``about 1.1m parameters''. As stated in \fn{docs/plan.md}, nothing at this scale speaks for ImageNet-sized models such as ResNet-50.
+
+One layer inside every block matters for interpreting the 12 December results: \emph{batch normalisation} (\texttt{nn.BatchNorm2d}). For a mini-batch of $B$ images with feature map values $z_{b,c,i,j}$ in channel $c$ across spatial positions $(i,j)$, training computes the mini-batch mean $\mu_B$ and variance $\sigma_B^2$ over all $B \times H \times W$ entries in that channel, normalises to $\hat{z} = (z - \mu_B)/\sqrt{\sigma_B^2 + \epsilon}$, and applies learned per-channel scale $\gamma_c$ and shift $\beta_c$. During evaluation (\texttt{model.eval()}), batch normalisation freezes those statistics at exponential moving averages accumulated over training.
+
+\section{The degradation transform from one level $p$}
+
+In \fn{src/devorder/degrade.py}, the entire developmental visual diet is driven by one scalar level $p \in [0, 1]$ per image: $p = 0$ is the ``newborn'' state and $p = 1$ is an untouched clean image. The function \texttt{params\_from\_level} (lines 20--25) maps $p$ linearly to three physical parameters using the defaults in \texttt{DegradeCfg} ($\sigma_{\max} = 2.0$, $c_{\min} = 0.2$, $s_{\min} = 0.0$):
+\begin{align}
+\sigma(p) &= 2.0\,(1 - p) &&\text{(Gaussian blur standard deviation in pixels)}, \label{eq:sigma}\\
+c(p) &= 1.0 - 0.8\,(1 - p) = 0.2 + 0.8\,p &&\text{(contrast factor)}, \label{eq:contrast}\\
+s(p) &= 1.0 - (1 - 0)\,(1 - p) = p &&\text{(colour saturation)}. \label{eq:sat}
+\end{align}
+Table~\ref{tab:gem-degrade-values} lists the five reference levels from \texttt{params\_from\_level}, and Figure~\ref{fig:gem-degrade-curves} (left) plots all three functions across $[0, 1]$. Unlike Lu et al.\ (\url{https://arxiv.org/abs/2507.03168}), who fit separate biological curves for acuity, contrast sensitivity, and colour from human measurements, \texttt{devorder} ties all three to a single linear ramp (\fn{docs/plan.md}).
+
+\begin{table}[htbp]
+\centering
+\caption{Degradation parameters computed by \texttt{params\_from\_level} in \fn{src/devorder/degrade.py}.}
+\label{tab:gem-degrade-values}
+\begin{tabular}{@{}cccc@{}}
+\toprule
+level $p$ & blur $\sigma(p)$ (px) & contrast $c(p)$ & saturation $s(p)$ \\
+\midrule
+0.00 (newborn) & 2.00 & 0.20 & 0.00 (grayscale) \\
+0.25 & 1.50 & 0.40 & 0.25 \\
+0.50 & 1.00 & 0.60 & 0.50 \\
+0.75 & 0.50 & 0.80 & 0.75 \\
+1.00 (clean) & 0.00 & 1.00 & 1.00 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{coauthors/gemini/degrade_curves.png}
+\caption{Left: Gaussian blur standard deviation $\sigma(p)$, contrast factor $c(p)$, and saturation $s(p)$ from \texttt{params\_from\_level} in \fn{src/devorder/degrade.py}. Right: cumulative distribution function $P(p \le u)$ across all phase-1 images in \fn{src/devorder/schedules.py}, showing that \texttt{developmental}, \texttt{reversed}, and \texttt{shuffled} share the exact uniform marginal distribution while \texttt{late\_only} has one quarter of the dose.}
+\label{fig:gem-degrade-curves}
+\end{figure}
+
+In \texttt{degrade} (\fn{src/devorder/degrade.py}, lines 70--81), the three operations are applied in order: blur, then saturation, then contrast. Each operation has a direct mathematical meaning.
+
+\subsection{Gaussian blur}
+
+A two-dimensional Gaussian blur replaces every pixel with a weighted average of nearby pixels whose weights follow a bell curve of width $\sigma$. Because a symmetric 2D Gaussian factors into a horizontal 1D Gaussian followed by a vertical 1D Gaussian, \texttt{blur} (\fn{src/devorder/degrade.py}, lines 37--50) applies two 1D convolutions with reflection padding. For an image with $\sigma > 0.05$ (images with $\sigma \le 0.05$, i.e.\ $p \ge 0.975$, are left untouched by line 77), \texttt{\_gauss\_kernels} builds weights at integer offsets $k \in \{-r, \dots, r\}$ with radius $r = \min(\max(1, \lceil 3\sigma_{\max\text{ in batch}} \rceil), \lfloor h/2 \rfloor - 1)$:
+\begin{equation}
+w_k = \frac{\exp\!\left(-k^2 / (2\sigma^2)\right)}{\sum_{j=-r}^{r} \exp\!\left(-j^2 / (2\sigma^2)\right)}.
+\end{equation}
+Because $\sum_k w_k = 1$, a constant image is unchanged, so blur preserves the image mean. Because each output pixel averages neighbours together, adjacent pixel differences cancel and the spatial variance decreases, attenuating high spatial frequencies (fine edges and pixel noise). A unit test in \fn{tests/test\_degrade.py} (lines 23--27) checks that $\sigma = 1.5$ preserves the mean within $0.01$ and cuts variance by more than half.
+
+Worked kernel examples from \texttt{\_gauss\_kernels}: at $p = 0.5$ ($\sigma = 1.0$, $r = 3$, length $7$), the unnormalised values $\exp(-k^2/2)$ for $k = -3, \dots, 3$ are $(0.0111, 0.1353, 0.6065, 1.0000, 0.6065, 0.1353, 0.0111)$, which sum to $2.5059$ and divide to give the 1D kernel
+\[
+(0.0044,\; 0.0540,\; 0.2420,\; 0.3991,\; 0.2420,\; 0.0540,\; 0.0044).
+\]
+After both horizontal and vertical passes, the centre pixel keeps $0.3991^2 = 0.1592$ of its own value and $84.08\%$ comes from neighbours. At the newborn level $p = 0$ ($\sigma = 2.0$, $r = 6$, length $13$), the 1D centre weight drops to $0.1997$ and the 2D centre weight is $0.0399$, spreading $96\%$ of each pixel's weight over surrounding pixels.
+
+\subsection{Saturation and contrast (with a worked pixel)}
+
+First, \texttt{gray} (\fn{src/devorder/degrade.py}, lines 53--55) collapses RGB to one grayscale luminance value per pixel using standard ITU-R BT.601 weights that reflect human daylight sensitivity (green contributes most, blue least):
+\begin{equation}
+g = 0.299\,R + 0.587\,G + 0.114\,B.
+\end{equation}
+Then \texttt{saturate} (lines 58--61) forms the linear blend $y = g + s\,(x - g)$ for each channel. At $s = 0$ ($p = 0$), every channel equals $g$ and colour disappears; at $s = 1$, $y = x$.
+
+Next, \texttt{contrast} (lines 64--67) computes one scalar mean luminance $m$ across the entire image and pulls every channel value toward $m$ by factor $c$, clamping to $[0, 1]$:
+\begin{equation}
+z = \operatorname{clamp}\!\big(m + c\,(y - m),\; 0,\; 1\big).
+\end{equation}
+Notice what this does to pixel variance. Ignoring boundary clamping, the deviation from $m$ becomes $z - m = c\,(y - m)$, so the image's pixel variance becomes $\operatorname{Var}(z) = c^2 \operatorname{Var}(y)$. At $p = 0$, $c = 0.2$, so pixel variance shrinks by $c^2 = 0.04$, a $25$-fold drop relative to a clean image.
+
+Worked pixel example: suppose a single pixel after blur has $(R, G, B) = (0.8000, 0.4000, 0.2000)$ in an image whose mean luminance is $m = 0.4500$. Its grayscale luminance is $g = 0.299(0.80) + 0.587(0.40) + 0.114(0.20) = 0.4968$. At $p = 0.5$ ($s = 0.5$, $c = 0.6$), saturation gives $y_{\text{R}} = 0.4968 + 0.5(0.8000 - 0.4968) = 0.6484$, $y_{\text{G}} = 0.4484$, and $y_{\text{B}} = 0.3484$. Contrast scaling toward $m = 0.4500$ then gives $z_{\text{R}} = 0.45 + 0.6(0.6484 - 0.45) = 0.5690$, $z_{\text{G}} = 0.4490$, and $z_{\text{B}} = 0.3890$. At $p = 0$ ($s = 0$, $c = 0.2$), all three channels collapse to $g = 0.4968$ and then to $0.45 + 0.2(0.4968 - 0.45) = 0.4594$.
+
+\section{Schedules and why shuffled is dose-matched}
+
+In \fn{src/devorder/train.py}, CIFAR-10's $50{,}000$ training images are split into batches of $256$, giving $\lfloor 50{,}000 / 256 \rfloor = 195$ steps per epoch (the final $200$ leftover images are omitted each epoch by \texttt{range(steps\_per\_epoch)}). Over $6$ phase-1 epochs, there are $S = 6 \times 195 = 1{,}170$ training steps. At step $s \in \{0, 1, \dots, 1{,}169\}$, the normalised progress is $t = s / S \in [0, 1)$. Given $t$ and batch size $n = 256$, \texttt{levels} (\fn{src/devorder/schedules.py}, lines 21--40) produces a vector $p$ of length $n$:
+\begin{itemize}
+\item \textbf{developmental:} $p_i = t$ for all $i = 1, \dots, n$ (\texttt{torch.full((n,), t)}).
+\item \textbf{reversed:} $p_i = 1 - t$ for all $i = 1, \dots, n$.
+\item \textbf{shuffled:} $p_i \sim \text{Uniform}(0, 1)$ independently for each image $i$ (\texttt{torch.rand(n, generator=gen)}).
+\item \textbf{clean:} $p_i = 1$ always.
+\item \textbf{late\_only:} $p_i = 1$ for $t < 0.75$, and $p_i = (t - 0.75)/0.25 = 4t - 3$ for $t \ge 0.75$.
+\end{itemize}
+
+To see why \texttt{shuffled} is \emph{dose-matched} to \texttt{developmental}, consider the \emph{marginal distribution} of $p$ across the entire phase 1, that is, the histogram of degradation levels pooling all $1{,}170 \times 256 = 299{,}520$ image presentations together and ignoring time order. Pick any threshold $u \in [0, 1]$. Under \texttt{developmental}, $p = s / 1{,}170$, so the fraction of steps with $p \le u$ is $\lceil 1{,}170\,u \rceil / 1{,}170$, which equals $u$ up to the $1/1{,}170 < 0.001$ step grid. Because a continuous random variable whose cumulative distribution function is $F(u) = P(p \le u) = u$ on $[0, 1]$ is by definition the $\text{Uniform}(0, 1)$ distribution, \texttt{developmental} and \texttt{shuffled} expose the network to the exact same marginal distribution of $p$, $\sigma(p)$, $c(p)$, and $s(p)$ (Figure~\ref{fig:gem-degrade-curves}, right).
+
+The same holds for \texttt{reversed}: $P(1 - t \le u) = P(t \ge 1 - u) = 1 - (1 - u) = u$. Defining total degradation dose as the average severity $\mathbb{E}[1 - p]$, all three full diets have dose $1 - 0.5 = 0.5$. For \texttt{late\_only}, $75\%$ of steps have $p = 1$ ($1 - p = 0$) and the remaining $25\%$ ramp linearly across $[0, 1]$, giving mean dose $0.25 \times 0.5 = 0.125$, one quarter of the developmental dose. Unit test \texttt{test\_shuffled\_matches\_developmental\_marginal} in \fn{tests/test\_schedules.py} verifies across $19$ quantiles ($0.05$ to $0.95$) that \texttt{developmental}, \texttt{shuffled}, and \texttt{reversed} match within $0.02$, and \texttt{test\_late\_only} checks that the \texttt{late\_only} dose is within $0.01$ of $0.125$.
+
+\section{Cosine learning rates, recency, and the 13 December confounds}
+
+Training updates weights using stochastic gradient descent (SGD) with Nesterov momentum $0.9$ and weight decay $5 \times 10^{-4}$ (\fn{src/devorder/train.py}, line 85). In each phase of $S = 1{,}170$ steps with base learning rate $\text{lr}_0$, \texttt{cosine\_lr} (lines 73--76) sets the step size at step $s$ to
+\begin{equation}
+\text{lr}(s) = \frac{1}{2}\,\text{lr}_0 \left(1 + \cos\!\left(\frac{\pi s}{S}\right)\right).
+\label{eq:cosine-lr}
+\end{equation}
+Phase 1 uses $\text{lr}_1 = 0.10$; phase 2 (6 clean epochs for every schedule) resets the cosine curve at $\text{lr}_2 = 0.05$ and decays back to $0$. Table~\ref{tab:gem-lr-values} gives exact values computed from Equation~\eqref{eq:cosine-lr}, and Figure~\ref{fig:gem-schedules-lr} pairs the five schedules with the 12-epoch learning-rate curve.
+
+\begin{table}[htbp]
+\centering
+\caption{Exact learning rates from \texttt{cosine\_lr} in \fn{src/devorder/train.py} ($S = 1{,}170$ steps per phase).}
+\label{tab:gem-lr-values}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+phase 1 point & step $s$ & fraction $t = s/S$ & $\text{lr}_1$ ($\text{base}=0.10$) & developmental $p = t$ \\
+\midrule
+start (epoch 0) & $0$ & $0.000$ & $0.1000$ & $0.000$ ($\sigma=2.0$) \\
+quarter (epoch 1.5) & $292$ & $0.250$ & $0.0854$ & $0.250$ ($\sigma=1.5$) \\
+midpoint (epoch 3) & $585$ & $0.500$ & $0.0500$ & $0.500$ ($\sigma=1.0$) \\
+\texttt{late\_only} start & $878$ & $0.750$ & $0.0146$ & $0.750$ ($\sigma=0.5$) \\
+last step (epoch 6) & $1{,}169$ & $0.999$ & $0.0000$ & $0.999$ ($\sigma=0.0$) \\
+\midrule
+phase 2 point & step $s$ & clean epochs done & $\text{lr}_2$ ($\text{base}=0.05$) & all schedules $p$ \\
+\midrule
+start of phase 2 & $0$ & \texttt{ce = 0} & $0.0500$ & $1.000$ (clean) \\
+after 2 clean epochs & $390$ & \texttt{ce = 2} & $0.0375$ & $1.000$ (clean) \\
+after 4 clean epochs & $780$ & \texttt{ce = 4} & $0.0125$ & $1.000$ (clean) \\
+last step of phase 2 & $1{,}169$ & \texttt{ce = 6} & $0.0000$ & $1.000$ (clean) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{coauthors/gemini/schedules_lr.png}
+\caption{Left: phase-1 schedules $p(t)$ in \fn{src/devorder/schedules.py}. Right: cosine learning rate $\text{lr}(t)$ across phase 1 (epochs $0$ to $6$, base $0.10$) and phase 2 (epochs $6$ to $12$, base $0.05$). Under \texttt{developmental}, all heavy degradation ($p < 0.5$) occurs while $\text{lr} \in [0.05, 0.10]$, whereas \texttt{late\_only} receives its entire dose while $\text{lr} \le 0.0146$.}
+\label{fig:gem-schedules-lr}
+\end{figure}
+
+Three concrete patterns in the project's data follow directly from this curve:
+\begin{enumerate}
+\item \textbf{Recency at \texttt{ce = 0} (5 December 2026 pilot, \fn{docs/results.md}):} Neural networks adapt strongly to recent inputs whenever weights are still moving. At the end of phase 1 (\texttt{ce = 0}), \texttt{developmental} has spent the last three epochs moving toward clean images and finishes at $p \approx 1$, whereas \texttt{shuffled} keeps seeing heavy blur and low contrast up to step $1{,}169$. That recency difference matches the pilot \texttt{ce = 0} gaps in \fn{results/pilot\_summary.md}: \texttt{developmental} trails \texttt{shuffled} by $-0.307$ and $-0.304$ on \texttt{acc\_blur2} and by $-0.277$ and $-0.262$ on \texttt{acc\_contrast03}. Conversely, \texttt{reversed} finishes phase 1 on $p \approx 0$ newborn images and scores only $0.124$ and $0.144$ on clean images at \texttt{ce = 0} (near the $0.10$ random-guess baseline). Once phase 2 restarts at $\text{lr}_2 = 0.05$ on clean images, \texttt{reversed} climbs to $0.883$ clean accuracy by \texttt{ce = 6}.
+\item \textbf{Mid-phase instability at \texttt{ce = 2} (12 December 2026 noise runs, \fn{results/noise/*.json}):} At \texttt{ce = 2}, the phase-2 learning rate is still $0.0375$, three quarters of its restart value. Large weight steps on clean mini-batches cause individual seed trajectories to oscillate: at \texttt{ce = 2}, the eight \texttt{developmental} minus \texttt{shuffled} differences on \texttt{acc\_noise01} swing from $-0.166$ (seed 3) to $+0.159$ (seed 6), before settling to $[+0.011, +0.090]$ at \texttt{ce = 6} as $\text{lr}_2$ reaches $0$.
+\item \textbf{Learning-rate and batch-norm confounds (13 December 2026 council review \texttt{journal-r1}, \fn{context/council/20261212-234245-journal-r1/synthesis.md}):}
+Because $\text{lr}_1$ falls monotonically from $0.10$ to $0$, \texttt{developmental} places $100\%$ of its heavy degradation ($p < 0.5$) where $\text{lr}_1 \in [0.05, 0.10]$, whereas \texttt{shuffled} spreads half of its heavy degradation into $t \ge 0.5$ where $\text{lr}_1 \le 0.05$. Even sharper is \texttt{late\_only}: its first degraded step is step $878$ ($t = 878/1170 = 0.7504$), where $\text{lr}_1 = 0.0146$, nearly seven times smaller than $0.10$. Thus \texttt{late\_only}'s low noise accuracy at \texttt{ce = 6} ($0.355$ vs $0.583$ for \texttt{developmental}) confounds low dose with low learning rate. Second, in \fn{src/devorder/schedules.py}, \texttt{developmental} gives every image in a batch the same $p$ (\texttt{torch.full}), while \texttt{shuffled} mixes $256$ independent $p$ values inside each batch (\texttt{torch.rand}). Because \texttt{SmallResNet} uses \texttt{BatchNorm2d}, early homogeneous \texttt{developmental} batches have $25$-times smaller pixel variance at $p=0$ and are uniformly rescaled by batch normalisation, whereas mixed \texttt{shuffled} batches force filters to handle varying contrast directly against shared batch statistics. Although phase 2 runs six clean epochs that overwrite the running test statistics, weights learned during phase 1 still differ. Neither confound was separated experimentally.
+\end{enumerate}
+
+\section{Geirhos cue-conflict shape bias and binomial probe noise}
+
+Geirhos et al.\ (ICLR 2019, \url{https://arxiv.org/abs/1811.12231}) constructed \emph{cue-conflict} images by transferring the surface texture of one object class onto the global shape of another (for example, a cat outline filled with elephant skin). Seven of the $16$ Geirhos categories match CIFAR-10 classes (\texttt{airplane}, \texttt{car} $\to$ \texttt{automobile}, \texttt{bird}, \texttt{cat}, \texttt{dog}, \texttt{boat} $\to$ \texttt{ship}, \texttt{truck}; \fn{src/devorder/data.py}, lines 14--16). Keeping only images where both shape and texture belong to those $7$ classes and differ yields $210$ probe images, resized to $32 \times 32$ pixels.
+
+When scoring a probe image, \texttt{restricted\_pred} (\fn{src/devorder/metrics.py}, lines 7--9) takes the argmax only over the $7$ mapped class logits so the model never wastes guesses on the $3$ unmapped CIFAR-10 classes (\texttt{deer}, \texttt{frog}, \texttt{horse}). Let $S$ be the number of images where the restricted prediction equals the true shape class (\emph{shape hits}), and $T$ the number where it equals the texture class (\emph{texture hits}). Images where the network predicts one of the other $5$ classes are excluded from the denominator $n = S + T$, and \texttt{shape\_bias} (lines 12--18) computes
+\begin{equation}
+\hat{b} = \frac{S}{S + T} = \frac{S}{n}.
+\end{equation}
+Worked example from \fn{results/noise/developmental\_s2.json} at \texttt{ce = 6}: \texttt{cc\_shape\_frac} is $0.52857$ ($111 / 210$) and \texttt{cc\_texture\_frac} is $0.14286$ ($30 / 210$), giving $S = 111$ shape hits, $T = 30$ texture hits, $n = 141$ decided images, and shape bias $\hat{b} = 111 / 141 = 0.7872$ (matching \texttt{cc\_shape\_bias} in the JSON).
+
+To see how noisy a single shape-bias number is, treat each of the $n$ decided images as an independent coin flip with probability $b$ of being a shape hit. Then $S \sim \text{Binomial}(n, b)$, which has variance $\operatorname{Var}(S) = n b(1 - b)$. Dividing $S$ by $n$ divides the variance by $n^2$, so the \emph{standard error} of $\hat{b} = S/n$ is
+\begin{equation}
+\text{SE}(\hat{b}) = \sqrt{\frac{b(1 - b)}{n}}.
+\end{equation}
+Across all $168$ evaluations in the $42$ committed runs (\fn{results/pilot/*.json} and \fn{results/noise/*.json}), $n$ averages $136.8$ (ranging from $62$ to $155$). Taking $b = 0.8$ and $n = 137$ gives $\text{SE}(\hat{b}) = \sqrt{0.8 \cdot 0.2 / 137} = 0.0342$ (rounded to ``about 0.03'' in \fn{docs/results.md}). For the difference of two independent runs $\hat{b}_1 - \hat{b}_2$, variances add ($\text{Var}(\hat{b}_1 - \hat{b}_2) = 2\,\text{SE}^2$), so the standard error of a single pair difference is $\sqrt{2} \cdot 0.0342 = 0.0483$ (written ``about 0.04'' in \fn{docs/note.md}).
+
+During the 13 December council review (\texttt{journal-r1}), Gemini flagged a statistical error in how \fn{docs/note.md} and the earlier draft of this journal dismissed the 8-seed shape-bias mean ($+0.019$ at \texttt{ce = 6}) using that $0.04$ single-pair probe noise. When averaging across $8$ independent seed pairs, sampling variance shrinks by a factor of $8$, so the standard error of an 8-seed mean cannot be compared to $0.04$. The proper check is the actual variation across the $8$ paired differences from \fn{results/noise/*.json} at \texttt{ce = 6}:
+\[
+(0.0000,\; +0.0632,\; +0.0499,\; -0.0330,\; +0.0280,\; +0.0269,\; +0.0169,\; +0.0041).
+\]
+Their mean is $+0.0195$, sample standard deviation is $0.0301$, standard error is $0.0301 / \sqrt{8} = 0.0106$, and two-sided $t = 1.83$ ($\text{df}=7$, $p = 0.11$, computed from \fn{results/noise/*.json}, not pre-registered). The conclusion stands (no clear shape-bias gain for \texttt{developmental} over \texttt{shuffled}), and \fn{docs/journal/journal.tex} was updated with this $t$-test on 13 December.
+
+%% =====================================================================
+\chapter{Statistics, pre-registration, and the experimental record}
+\dated{written by gemini, 13 December 2026}
+\label{ch:gem-stats-record}
+
+This chapter explains the statistical tools used in \fn{scripts/noise\_test.py} and \fn{docs/journal/journal.tex} from first principles, works each calculation on the committed \texttt{hn} dataset, and gives the dated chronological record of the project from 5 December to 13 December 2026.
+
+\section{Paired differences by seed}
+
+Suppose two training schedules, $A$ (\texttt{developmental}) and $B$ (\texttt{shuffled}), are run at the same random seed $s$. Different seeds draw different initial network weights, so baseline accuracy shifts from seed to seed. Taking the \emph{paired difference}
+\[
+d_s = Y_{A,s} - Y_{B,s}
+\]
+within each seed cancels baseline seed differences before averaging, which shrinks variance whenever $Y_{A,s}$ and $Y_{B,s}$ share sources of randomness.
+
+In \fn{src/devorder/train.py} (lines 82--121), pairing by seed works only partially. At line 82, \texttt{torch.manual\_seed(seed)} fixes the initial weights of \texttt{SmallResNet}, so both arms of seed $s$ begin at the exact same weight vector. However, line 83 creates one generator \texttt{gen} that drives three things inside \texttt{epoch}: the batch order (\texttt{torch.randperm}, line 94), the random crops and flips (\texttt{augment}, line 102), and the per-image degradation levels in \texttt{shuffled} (\texttt{levels}, line 105). Because \texttt{shuffled} consumes $256$ random floats from \texttt{gen} on every phase-1 step while \texttt{developmental} consumes none, their batch orders and crops diverge from step $0$ onward through both phase 1 and phase 2. Pairing by seed therefore guarantees identical starting weights, not identical mini-batches. A paired test remains completely valid under weaker pairing; it simply gives up some variance reduction.
+
+Table~\ref{tab:gem-hn-pairs} lists all eight pairs for the pre-registered \texttt{hn} test (\texttt{acc\_noise01} at \texttt{ce = 6}) extracted from \fn{results/noise/*.json}.
+
+\begin{table}[htbp]
+\centering
+\caption{Per-seed \texttt{acc\_noise01} at \texttt{ce = 6} for seeds 2 to 9 (\fn{results/noise/*.json} and \fn{results/noise\_test.txt}), together with the absolute magnitude rank used by the Wilcoxon signed-rank test.}
+\label{tab:gem-hn-pairs}
+\begin{tabular}{@{}ccccc@{}}
+\toprule
+seed $s$ & \texttt{developmental} & \texttt{shuffled} & difference $d_s$ & rank of $|d_s|$ \\
+\midrule
+2 & 0.6077 & 0.5449 & $+0.0628$ & 5 \\
+3 & 0.5740 & 0.5248 & $+0.0492$ & 4 \\
+4 & 0.5957 & 0.5472 & $+0.0485$ & 3 \\
+5 & 0.5907 & 0.5181 & $+0.0726$ & 7 \\
+6 & 0.5869 & 0.4973 & $+0.0896$ & 8 \\
+7 & 0.5899 & 0.5254 & $+0.0645$ & 6 \\
+8 & 0.5539 & 0.5185 & $+0.0354$ & 2 \\
+9 & 0.5653 & 0.5539 & $+0.0114$ & 1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{The one-sided paired $t$-test, worked on \texttt{hn}}
+
+Given $n$ independent paired differences $d_1, \dots, d_n$, we wish to test the null hypothesis $H_0: \mu_d = 0$ against the directional alternative $H_1: \mu_d > 0$. We first compute the sample mean $\bar{d}$, the sample variance $s^2$ with Bessel's correction ($n-1$ in the denominator because estimating $\bar{d}$ uses one degree of freedom), the sample standard deviation $s$, and the standard error of the mean $\text{SE}(\bar{d})$:
+\begin{equation}
+\bar{d} = \frac{1}{n}\sum_{i=1}^n d_i, \qquad
+s = \sqrt{\frac{1}{n-1}\sum_{i=1}^n (d_i - \bar{d})^2}, \qquad
+\text{SE}(\bar{d}) = \frac{s}{\sqrt{n}}, \qquad
+t = \frac{\bar{d}}{\text{SE}(\bar{d})}.
+\end{equation}
+If the true differences are approximately normal with mean $0$, the ratio $t$ follows a Student's $t$ distribution with $n - 1$ degrees of freedom. Using $t_{n-1}$ instead of a standard normal accounts for the extra uncertainty from estimating $s$ out of only $n$ observations, giving wider tails when $n$ is small. Because \fn{docs/plan.md} predicted \emph{above zero} before running seeds 2 to 9, \fn{scripts/noise\_test.py} (line 31) runs a \emph{one-sided} test (\texttt{alternative="greater"}): the $p$-value is $P(T_7 \ge t_{\text{obs}})$, the probability of observing a $t$-statistic at least as large and positive as $t_{\text{obs}}$ under $H_0$.
+
+Working the arithmetic on the eight exact differences in Table~\ref{tab:gem-hn-pairs}:
+\begin{enumerate}
+\item Sum: $0.0628 + 0.0492 + 0.0485 + 0.0726 + 0.0896 + 0.0645 + 0.0354 + 0.0114 = 0.4340$.
+\item Mean: $\bar{d} = 0.4340 / 8 = 0.05425$ (printed as $+0.054$ in \fn{results/noise\_test.txt}).
+\item Sum of squared deviations: $\sum_{i=1}^8 (d_i - 0.05425)^2 = 0.004015$.
+\item Sample variance and SD: $s^2 = 0.004015 / 7 = 0.0005735$, so $s = \sqrt{0.0005735} = 0.02395$.
+\item Standard error: $\text{SE}(\bar{d}) = 0.02395 / \sqrt{8} = 0.008467$.
+\item Test statistic: $t = 0.05425 / 0.008467 = 6.407$ with $\text{df} = 7$.
+\item One-sided $p$-value: $P(T_7 \ge 6.407) = 0.000182$, printed as \texttt{0.0002} in \fn{results/noise\_test.txt}. (Starting from the 3-decimal numbers printed in \fn{results/noise\_test.txt} gives $\bar{d} = 0.05438$, $s = 0.02425$, $t = 6.341$, and $p = 0.000194$, which still prints as \texttt{0.0002}.)
+\end{enumerate}
+
+\section{Sign test and Wilcoxon signed-rank test on 8 seeds}
+
+The $t$-test relies on approximate normality of $d_1, \dots, d_8$, which is hard to verify with $8$ points. Two non-parametric tests avoid normality altogether, at the cost of ignoring either magnitude or scale.
+
+\subsection{The sign test}
+
+Under the null hypothesis that each seed is equally likely to favour \texttt{developmental} or \texttt{shuffled} ($\Pr(d_s > 0) = 0.5$), the number of positive seeds $K$ follows a $\text{Binomial}(8, 0.5)$ distribution. In \fn{results/noise\_test.txt}, $K = 8$ out of $8$. The exact one-sided $p$-value is
+\begin{equation}
+p_{\text{sign}} = \left(\frac{1}{2}\right)^8 = \frac{1}{256} = 0.003906.
+\end{equation}
+Even if every positive gap were $+0.500$, a one-sided sign test on $n = 8$ seeds cannot produce a $p$-value smaller than $1/256 \approx 0.0039$.
+
+\subsection{The Wilcoxon signed-rank test}
+
+The Wilcoxon signed-rank test keeps more information by ranking the absolute magnitudes $|d_1|, \dots, |d_8|$ from $1$ (smallest) to $n$ (largest), then summing the ranks of the positive differences ($W^+$) and negative differences ($W^-$). Under a symmetric null distribution around zero, each rank $r \in \{1, \dots, 8\}$ is equally likely to carry a $+$ or a $-$ sign, giving $2^8 = 256$ equally likely sign assignments.
+
+For the \texttt{hn} pairs in Table~\ref{tab:gem-hn-pairs}, seed 9 has the smallest gap ($0.0114$, rank $1$) and seed 6 the largest ($0.0896$, rank $8$). Because all eight differences are positive, $W^+ = 1 + 2 + \dots + 8 = 36$ and $W^- = 0$. Only $1$ of the $256$ sign patterns achieves $W^+ = 36$, so the exact one-sided Wilcoxon $p$-value is also $1 / 256 = 0.003906$. Both non-parametric checks (computed for this journal; neither was pre-registered) agree with the $t$-test at $p < 0.004$.
+
+\section{The percentile bootstrap on 8 seeds}
+
+The \emph{bootstrap} estimates the sampling variability of an estimator without assuming a parametric distribution such as a bell curve. Given the observed sample $x = (d_1, \dots, d_8)$, \texttt{scripts/noise\_test.py} (lines 32--34) draws $8$ elements from $x$ \emph{with replacement} (so a single seed can appear zero, one, two, or more times in one draw), computes the resample mean $\bar{d}^*$, and repeats this $B = 10{,}000$ times using \texttt{np.random.default\_rng(0)}. Sorting the $10{,}000$ resample means and taking the $2.5$th and $97.5$th percentiles yields the $95\%$ percentile bootstrap confidence interval: $[+0.038, +0.069]$ in \fn{results/noise\_test.txt}.
+
+With $n = 8$ items, there are only $8^8 = 16{,}777{,}216$ ordered draws and $\binom{8 + 8 - 1}{8} = 6{,}435$ distinct multisets. Computing the exact multinomial probability of all $6{,}435$ multisets in Python gives an exact $2.5$th percentile of $+0.03818$ and $97.5$th percentile of $+0.06919$, matching \fn{results/noise\_test.txt} to three decimal places (Figure~\ref{fig:gem-hn-stats}, right).
+
+Two properties of a percentile bootstrap on $8$ seeds are important for reading this interval:
+\begin{enumerate}
+\item Every bootstrap mean is bounded between $\min d_i = +0.0114$ and $\max d_i = +0.0896$, and resampling divides empirical variance by $n = 8$ instead of $n - 1 = 7$.
+\item Consequently, at $n = 8$, the percentile bootstrap interval $[+0.038, +0.069]$ (width $0.031$) is narrower than the parametric $95\%$ Student-$t_7$ interval, $\bar{d} \pm t_{7, 0.975}\,\text{SE}(\bar{d}) = 0.05425 \pm 2.3646 \cdot 0.008467 = [+0.0342, +0.0743]$ (width $0.040$). Here both intervals lie well above zero.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{coauthors/gemini/hn_stats.png}
+\caption{Left: paired \texttt{developmental} minus \texttt{shuffled} differences at \texttt{ce = 6} across the eight pre-registered test seeds (2 to 9) from \fn{results/noise/*.json}, showing \texttt{acc\_noise01} ($+0.054$, $8/8$ positive) alongside exploratory \texttt{acc\_contrast03} ($-0.100$, $0/8$ positive). Right: exact probability distribution of the $8$-seed bootstrap mean across all $6{,}435$ multisets, comparing the $95\%$ percentile bootstrap interval $[+0.038, +0.069]$ against the wider $95\%$ Student-$t_7$ interval $[+0.034, +0.074]$.}
+\label{fig:gem-hn-stats}
+\end{figure}
+
+\section{Pre-registration, kill criteria, and why exploratory leads need new seeds}
+
+Each evaluation in \fn{src/devorder/train.py} records $9$ metrics at $4$ checkpoints (\texttt{ce = 0, 2, 4, 6}), creating $36$ metric-by-time numbers per schedule comparison. If you inspect all $36$ cells after training and test whichever gap looks largest, a $p < 0.05$ cutoff no longer limits false positives to $5\%$. If $36$ comparisons were independent, the chance of at least one spurious $p < 0.05$ result under pure noise would be $1 - 0.95^{36} = 0.8422$, over $84\%$. Selecting a winner after seeing the numbers also creates \emph{selection bias} (the winner's curse): the random upward fluctuation that made a metric stand out inflates its apparent effect size in the discovery seeds.
+
+The \texttt{devorder} project illustrates this directly. In the 2-seed pilot (\fn{results/pilot/*.json}), the unplanned \texttt{acc\_noise01} gap at \texttt{ce = 6} was $+0.089$ and $+0.112$ (mean $+0.100$). When pre-registered as \texttt{hn} on eight fresh seeds (2 to 9), the mean dropped nearly in half to $+0.054$ (\fn{results/noise\_test.txt}). Excluding discovery seeds 0 and 1 was mandatory: including them in the confirmation test would reuse the noise that picked the metric.
+
+A \emph{pre-registration} fixes the hypothesis, sample size, primary endpoint, and decision rule in version control before the test runs exist. A \emph{kill criterion} fixes in advance when negative evidence stops the line of work.
+
+\section{Dated experimental record and open methodological questions}
+
+\subsection{5--6 December 2026: Pilot stop on \texttt{h1} to \texttt{h3} and the noise lead}
+\dated{5--6 December 2026 (\fn{docs/plan.md}, \fn{docs/results.md}, \fn{docs/note.md})}
+
+On 5 December at 07:14 (commit \texttt{fd277ef}), the lead pre-registered \texttt{h1} (order beats dose-matched shuffle on shape bias and blur, contrast, and grayscale accuracy), \texttt{h2} (persistence over phase 2), \texttt{h3} (\texttt{late\_only} fails to match \texttt{developmental}; \texttt{reversed} trails \texttt{shuffled}), and the kill criterion. After \fn{scripts/time\_step.py} measured CPU training at about $1.3\text{ s}$ per step ($8$ to $10\text{ h}$ for $10$ runs) and a $512$-image CPU smoke test passed (\fn{results/smoke/developmental\_s0.json}), all $10$ pilot runs ($5$ schedules $\times$ seeds $0, 1$) ran on Apple MPS on 5 December.
+
+The kill criterion triggered immediately:
+\begin{itemize}
+\item \textbf{h1 and h2 not supported:} \texttt{developmental} minus \texttt{shuffled} shape bias was $+0.028, +0.001$ at \texttt{ce = 0}, flipped sign across seeds at \texttt{ce = 2} ($+0.051, -0.014$) and \texttt{ce = 4} ($+0.031, -0.061$), and ended negative at \texttt{ce = 6} ($-0.044, -0.004$; \fn{results/pilot\_summary.md}). Under \texttt{acc\_blur2} and \texttt{acc\_contrast03}, \texttt{developmental} trailed \texttt{shuffled} at \texttt{ce = 0} by $-0.31$ and $-0.27$, and remained negative on contrast at \texttt{ce = 6} ($-0.123, -0.092$).
+\item \textbf{h3 (\texttt{late\_only} and \texttt{reversed}):} At \texttt{ce = 0}, \texttt{late\_only} ($25\%$ dose given late) matched \texttt{developmental} on shape bias ($0.830$ vs $0.812$, compared with $0.715$ for \texttt{clean}); by \texttt{ce = 6} it reverted to \texttt{clean} ($0.753$ vs $0.776$; clean accuracy $0.887$ vs $0.890$). \texttt{reversed} trailed \texttt{shuffled} on shape bias by $-0.281, -0.280$ at \texttt{ce = 0} and $-0.044, -0.028$ at \texttt{ce = 6}.
+\item \textbf{Exploratory lead:} On Gaussian noise $\sigma = 0.1$ (present in no diet), \texttt{developmental} beat \texttt{shuffled} at \texttt{ce = 6} by $+0.089$ and $+0.112$ ($0.608$ vs $0.508$, with \texttt{late\_only} at $0.387$ and \texttt{clean} at $0.363$).
+\end{itemize}
+On 6 December (\fn{docs/note.md}, commit \texttt{79f5f14}), the lead wrote up the negative order verdict and stopped the project; 18 unit tests also passed on the Ada cluster (\fn{jobs/test.sh}).
+
+\subsection{12 December 2026: Pre-registered confirmation of \texttt{hn}}
+\dated{12 December 2026, 18:51 to 19:39 (\fn{docs/plan.md} addendum, \fn{results/noise\_test.txt})}
+
+At 18:51 (commit \texttt{64cb46c}), the project was reopened for one test only: \texttt{hn}, that \texttt{acc\_noise01} of \texttt{developmental} minus \texttt{shuffled} at \texttt{ce = 6} exceeds zero across seeds $2$ to $9$, passing only if both one-sided paired $t$-test $p < 0.05$ and the $95\%$ bootstrap CI exclude zero. Ada array job 127555 (four RTX 2080 Ti GPUs, \fn{jobs/noise.sh}) completed all $32$ runs ($4$ schedules $\times$ $8$ seeds; \texttt{reversed} was not rerun) between 18:52 and 19:38 with zero failures.
+
+At \texttt{ce = 6}, \textbf{\texttt{hn} was supported} (\fn{results/noise\_test.txt}, commit \texttt{46b95a6}): mean $+0.054$ ($+0.011$ to $+0.090$, $8/8$ seeds positive), $t = 6.41$, one-sided $p = 0.0002$, $95\%$ bootstrap CI $[+0.038, +0.069]$. Exploratory means at \texttt{ce = 6} across the $8$ seeds (\fn{docs/note.md} addendum and \fn{results/noise/*.json}) confirmed the trade-off: \texttt{developmental} beat \texttt{shuffled} on noise ($0.583$ vs $0.529$, with \texttt{late\_only} at $0.355$ and \texttt{clean} at $0.322$) while losing $10.0$ points on \texttt{acc\_contrast03} in all $8$ seeds ($0.575$ vs $0.675$, range $-0.141$ to $-0.067$), with small differences on \texttt{acc\_clean} ($-0.008$), \texttt{acc\_blur1} ($-0.020$), \texttt{acc\_blur2} ($+0.009$), \texttt{acc\_gray} ($-0.010$), \texttt{cc\_shape\_bias} ($+0.019$, $p = 0.11$), \texttt{acc7\_filled-silhouettes} ($+0.021$), and \texttt{acc7\_edges} ($-0.004$).
+
+\subsection{13 December 2026: Council audit (\texttt{journal-r1}) and remaining confounds}
+\dated{13 December 2026 (\fn{context/council/20261212-234245-journal-r1/synthesis.md})}
+
+In the \texttt{journal-r1} council round, checking the code and JSON files verified the \texttt{hn} statistics and surfaced two untested confounds that separate the \texttt{developmental} schedule from pure temporal ordering:
+\begin{enumerate}
+\item \textbf{Batch homogeneity and batch normalisation:} \texttt{developmental} assigns one $p$ to an entire batch (\texttt{torch.full}), whereas \texttt{shuffled} mixes $p$ inside every batch (\texttt{torch.rand}). A \texttt{batch\_shuffled} arm sampling one random $p \sim \text{Uniform}(0, 1)$ per mini-batch on seeds $2$ to $9$ would isolate this factor.
+\item \textbf{Cosine learning-rate weighting:} \texttt{developmental} applies all heavy degradation at $\text{lr}_1 \ge 0.05$, and \texttt{late\_only} applies its dose only at $\text{lr}_1 \le 0.0146$. A constant phase-1 learning rate or an \texttt{early\_only} arm (first $25\%$ of phase 1 at $\text{lr}_1 \in [0.085, 0.100]$) would isolate learning rate from dose and order.
+\end{enumerate}
+Two code limits also remain in \fn{src/devorder/train.py}: \texttt{train\_run} saves no model checkpoints (so testing fresh noise seeds or CIFAR-10-C requires retraining), and \texttt{EVAL\_CORRUPTIONS} re-seeds \texttt{Generator().manual\_seed(0)} per $1{,}000$-image test batch, so every evaluation sees $10$ copies of one $1{,}000$-image noise draw. As of 13 December, the main journal (\fn{docs/journal/journal.tex}) records both confounds and the updated statistical checks; \fn{docs/note.md} still awaits a corresponding edit by the lead.
