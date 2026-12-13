@@ -43,7 +43,7 @@
 
 \title{\Huge\textbf{Project journal}\\[6pt]\Large Developmental order versus dose and persistence in a degraded visual diet (CIFAR-10, devorder)\\[4pt]\large explained from the basics, dated, updated as the work moves}
 \author{}
-\date{started 5 December 2026 \quad last updated 12 December 2026}
+\date{started 5 December 2026 \quad last updated 13 December 2026}
 
 \begin{document}
 \maketitle
@@ -80,7 +80,7 @@ when & what \\
 2026-12-12 18:51 & project revived for one test: the noise lead is pre-registered as hn (\fn{docs/plan.md} addendum, commit 64cb46c). \\
 2026-12-12 18:52 to 19:38 & Ada array job 127555, seeds 2 to 9, four schedules each, on RTX 2080 Ti GPUs. \\
 2026-12-12 19:39 & hn supported (commit 46b95a6). \\
-2026-12-12 evening & this journal and the first council round with the outside models. \\
+2026-12-12 evening & this journal and the first council round with the outside models (done 2026-12-13 00:07). \\
 \bottomrule
 \end{longtable}
 
@@ -130,7 +130,8 @@ when & what changed \\
 2026-12-12 18:51 & noise lead pre-registered as hn on seeds 2 to 9 (commit 64cb46c), before any run. \\
 2026-12-12 19:39 & Ada job 127555 done; hn supported, mean $+0.054$, 8 of 8 seeds, $p = 0.0002$ (commit 46b95a6). \\
 2026-12-12 22:44 & this journal written from the repository history, docs and result files. \\
-2026-12-12 & council round journal-r1 with Gemini and the local model on hn and the plan; see Chapter~\ref{ch:council}. \\
+2026-12-13 00:07 & council round journal-r1 done: Gemini and the local model answered; 14 points confirmed, 3 rejected, 2 unsure (batch-norm and learning-rate confounds); see Section~\ref{sec:r1}. \\
+2026-12-13 & journal corrected after the round: late\_only learning-rate caveat, shape-bias test across 8 seeds ($t=1.83$, $p=0.11$), plain-words box, seed pairing in phase 2, new confounds, no checkpoints, reversed not rerun. \\
 \bottomrule
 \end{longtable}
 
@@ -184,7 +185,7 @@ One \emph{epoch} is one pass over the training set. With 50{,}000 images and bat
 
 Training uses random numbers: the starting weights, the order of images in each epoch, the crops and flips, and for the shuffled schedule the degradation level of each image. A \emph{seed} fixes the random number generator so that a run can be repeated. Different seeds give slightly different networks. The spread between seeds is the basic yardstick of noise: a difference between two schedules means little unless it is larger than what changing the seed alone does.
 
-In this code the seed sets the global generator (which draws the starting weights) and a second generator \texttt{gen} that draws the image order, the crops and flips, and the shuffled levels (\fn{src/devorder/train.py}, lines 83 to 105). Two schedules with the same seed therefore start from the same weights. Because the shuffled schedule draws extra numbers from \texttt{gen}, its image order and crops differ from the developmental run's after the first batch. ``Paired by seed'' in this project means ``same starting weights'', not ``same data order''.
+In this code the seed sets the global generator (which draws the starting weights) and a second generator \texttt{gen} that draws the image order, the crops and flips, and the shuffled levels (\fn{src/devorder/train.py}, lines 83 to 105; the same \texttt{epoch} function, and so the same generator, runs in phase 2). Two schedules with the same seed therefore start from the same weights. Because the shuffled schedule draws extra numbers from \texttt{gen}, its image order and crops differ from the developmental run's after the first batch, for all 12 epochs. ``Paired by seed'' in this project means ``same starting weights'', not ``same data order''.
 
 \section{The degradation: one level $p$ per image}
 
@@ -543,9 +544,9 @@ shape bias & 0.803 & 0.783 & 0.741 & 0.748 & $+0.019$ (6/8) \\
 \section{What it means}
 
 \begin{itemize}
-\item Most of the noise robustness comes from the dose: both full-dose diets are 21 to 26 points above clean training under noise, and late\_only (a quarter of the dose) adds 3. The order adds 5.4 points on top of the dose (\fn{docs/note.md}).
+\item Most of the noise robustness comes from the dose: both full-dose diets are 21 to 26 points above clean training under noise, and late\_only (a quarter of the dose) adds 3. The order adds 5.4 points on top of the dose (\fn{docs/note.md}). Correction of 12 December after the council round (Section~\ref{sec:r1}): late\_only gets its quarter of the dose only for $t\ge0.75$, where the cosine learning rate is at most $0.5\cdot0.1\,(1+\cos(0.75\pi)) = 0.0146$, against 0.1 at the start of phase 1. So late\_only differs from the full diets in learning rate as well as dose, and the 21 to 26 points cannot be put on dose alone.
 \item The order is not a free gain. Developmental is 10 points worse than shuffled under low contrast in every seed (per-seed differences from $-0.067$ to $-0.141$, computed for this journal from \fn{results/noise/*.json}), which repeats the pilot's $-0.11$. It is also slightly worse on clean, gray and mild blur.
-\item Shape bias leans toward developmental ($+0.019$, 6 of 8) but stays within the probe noise of about 0.04 for one pair. h1 stays not supported.
+\item Shape bias leans toward developmental ($+0.019$, 6 of 8). \fn{docs/note.md} calls this within the probe noise of about 0.04 for one pair. Correction of 12 December (Section~\ref{sec:r1}): 0.04 is the scale of a single pair, not of an 8-seed mean. The right check is the spread across seeds: the 8 differences have standard deviation 0.030, so $t = 1.83$ with 7 degrees of freedom, two-sided $p = 0.11$ (computed for this journal from \fn{results/noise/*.json}, not pre-registered). The conclusion is the same: no clear shape-bias gap. h1 stays not supported, and it also fails on contrast 0.3, where developmental is 0.100 worse.
 \item The effect is about half the pilot's $+0.10$ (2 seeds on MPS). A first estimate from the seeds that suggested a hypothesis is expected to be too large.
 \end{itemize}
 
@@ -555,13 +556,17 @@ These points were noted while writing this journal; the council round (Chapter~\
 
 \begin{itemize}
 \item \textbf{Pairing is weaker than it sounds.} The two arms of a pair share starting weights, but not data order, crops or flips, because the shuffled schedule draws its levels from the same generator (\fn{src/devorder/train.py}, lines 83 to 105). The t-test does not need a stronger pairing to be valid; it only loses the variance reduction a shared data order would give.
+\item \textbf{Batch homogeneity and batch normalisation} (raised by Gemini, Section~\ref{sec:r1}). Developmental gives every image in a batch the same $p$ (\texttt{torch.full}); shuffled mixes levels inside each batch (\texttt{torch.rand}, \fn{src/devorder/schedules.py}). Batch normalisation computes its statistics over the batch, so the two schedules differ in more than order. At ce~6 the running statistics come from six clean epochs for both, but the learned weights can still differ. Not tested; a ``batch-shuffled'' arm (one random $p$ per batch) would separate it.
+\item \textbf{Learning-rate weighting} (raised by Gemini). Under the cosine schedule, developmental puts all heavy degradation ($p<0.5$) in the first half of phase 1, where the rate falls from 0.1 to 0.05; shuffled spreads it over the whole phase, including the low-rate end. ``Order'' here includes ``degradation at high learning rate''. Not tested.
+\item \textbf{No checkpoints.} \fn{src/devorder/train.py} saves only the JSON metrics, so a second noise draw or CIFAR-10-C needs retraining.
+\item \textbf{Reversed was not rerun.} \fn{results/noise/} has no reversed runs, so the reversed half of h3 still rests on the two pilot seeds.
 \item \textbf{One noise draw.} All networks are tested on one fixed noise realisation (generator seed 0, re-seeded for each batch of 1000 images, \fn{src/devorder/train.py} line 44). With 10{,}000 images this is unlikely to matter, but a second noise seed was not run.
 \item \textbf{The middle of phase 2 is unstable.} At ce~2 the per-seed noise differences ranged from $-0.166$ to $+0.159$ (5 of 8 positive), and at ce~4 from $-0.027$ to $+0.103$ (6 of 8 positive), computed for this journal from \fn{results/noise/*.json}. The learning rate is still high there. The pre-registered point, ce~6, is at the end of the cosine schedule, where all 8 are positive. The growth ``during clean training'' in the note is a statement about means; the per-seed path is noisy.
 \item \textbf{Scale and corruption family.} One noise level, one dataset, one small model. Whether the effect holds for other unseen corruptions (CIFAR-10-C) or at larger scale was not run.
 \item \textbf{Device change.} The pilot ran on MPS, the test on CUDA. Within a pair the device is the same, so this does not bias the paired difference.
 \end{itemize}
 
-\plain{On eight fresh seeds, a network trained with the degraded images in developmental order was more robust to random pixel noise than one trained on the same degradation in shuffled order, by about 5 accuracy points, every time. It paid for it with about 10 points less accuracy on low-contrast images.}
+\plain{On eight fresh seeds, a network trained with the degraded images in developmental order was more accurate under Gaussian noise 0.1 than one trained on the same degradation in shuffled order: by 5.4 points on average, more in every seed, from 1.1 to 9.0 points. Whether this is the order itself, or the one-level batches or the high learning rate that come with it, was not separated. It paid for it with about 10 points less accuracy on low-contrast images.}
 
 %% =====================================================================
 \chapter{This journal}
@@ -574,7 +579,36 @@ This journal was written on 12 December from the git history (34 commits from 39
 \dated{every council round, with who said what, how each point was checked and what was decided}
 %% outside models: Gemini (antigravity cli) and a small local model (qwen3.5 4B, runs on this machine)
 
-The first round, journal-r1, is described below once it is done.
+\section{Round journal-r1: the noise result and the plan}\label{sec:r1}
+\dated{12 December 2026, 23:42 to 13 December 2026, 00:07}
+
+\textbf{What was sent.} One brief (39{,}460 characters) on the newest result (hn), the five main claims of the \fn{docs/note.md} addendum, the current plan, and three weak points already noted in this journal, with five questions: is the test correct and does it match the pre-registration; is any claim stronger than the evidence; which alternative explanations are plausible and what cheap run would separate them; is ``nothing more planned'' right; is anything in the journal's noise chapter wrong. Attached: \fn{results/noise_test.txt}, \fn{scripts/noise_test.py}, \fn{docs/plan.md}, \fn{docs/note.md}, \fn{src/devorder/train.py}, \fn{src/devorder/schedules.py}, and the noise chapter of this journal. Answers and the full check table are in \fn{.bridge/council/20261212-234245-journal-r1/} (\fn{synthesis.md}).
+
+\textbf{Who answered.} Gemini in 166 s, the local model (qwen3.5 4B, on this Mac) in 1488 s. Neither failed.
+
+\subsection{What Gemini said and how it was checked}
+
+\begin{itemize}
+\item \emph{The test is correct.} \fn{scripts/noise_test.py} matches the pre-registration (seeds, ce~6, one-sided t, 10{,}000 bootstrap resamples, both conditions). Checked: the rerun output is identical to \fn{results/noise_test.txt}; the exact $t$ is 6.41 (Gemini's 6.34 used rounded values). Confirmed.
+\item \emph{``Order'' is confounded with batch homogeneity.} Developmental gives one $p$ to a whole batch, shuffled mixes $p$ within a batch, and the network uses batch normalisation. Checked in \fn{src/devorder/schedules.py} and \fn{src/devorder/model.py}: true. At ce~6 the running batch statistics come from six clean epochs in both arms, so the effect would have to live in the weights. Verdict: unsure; a ``batch-shuffled'' arm (one random $p$ per batch) on seeds 2 to 9 would settle it.
+\item \emph{``Order'' is confounded with learning rate.} With the cosine schedule the heavy degradation of the ramp falls while the rate is 0.1 to 0.05; shuffled also degrades at the low-rate end. Checked: rate 0.05 at $t=0.5$ and 0.0146 at $t=0.75$ (computed). Verdict: unsure; a constant-rate phase 1 or an early-only arm would settle it.
+\item \emph{``Most robustness comes from dose'' is too strong}, because late\_only gets its dose only where the rate is at most 0.0146. Confirmed; the noise chapter now says so.
+\item \emph{``The effect grows during clean training'' rests on untested means.} Confirmed by the per-seed ranges at ce~2 and ce~4; the journal already said this.
+\item \emph{``An unseen corruption'' generalises from one setting, and ``about 5 points, every time'' misstates a spread of 1.1 to 9.0 points.} Confirmed; the plain-words box was rewritten.
+\item \emph{The 0.04 probe noise is the wrong yardstick for an 8-seed mean of shape bias.} Confirmed: the seed-level test gives $t=1.83$, two-sided $p=0.11$ (not pre-registered). The conclusion (no clear shape-bias gap) holds; the justification in the journal was replaced.
+\item \emph{Reversed was not rerun}, so the reversed half of h3 still rests on two seeds. Confirmed (no reversed files in \fn{results/noise/}); added.
+\item \emph{\fn{docs/note.md} contradicts itself}: its header says all numbers are pilot numbers, its verdict says the project stops, and ``what did not run'' lists a planned test of the noise lead, while the addendum reports that test. Confirmed (lines 3, 7, 104). Not changed here.
+\item \emph{Silhouette and edge accuracies are missing from the exploratory report.} Confirmed, minor. At ce~6 the 8-seed means are, for developmental, shuffled, late\_only and clean: silhouettes 0.371, 0.350, 0.293, 0.307; edges 0.504, 0.507, 0.518, 0.507 (computed from \fn{results/noise/*.json}).
+\item \emph{The generator also drives phase 2}, so the arms differ in data order for all 12 epochs; \emph{no checkpoints are saved}, so a new noise draw or CIFAR-10-C needs retraining. Both confirmed in \fn{src/devorder/train.py}; the journal was corrected.
+\end{itemize}
+
+\subsection{What the local model said}
+
+Seven short points. Two were confirmed: the growth claim is exploratory, and the contrast cost is negative in all 8 seeds. Its device check found nothing wrong (all noise runs record \texttt{cuda}, all pilot runs \texttt{mps}). Three were rejected: the ``order adds 5.4 points on top of the dose'' arithmetic is consistent ($0.583-0.529$); the ce~0 values are from seeds 2 to 9 and the note keeps them apart from the pilot; and the note never claims h2 support from the noise curve.
+
+\subsection{What was decided}
+
+The journal was corrected in the noise chapter (dated notes) and in ``The basics'' (seed pairing). No code, result, plan or note was changed: those belong to the lead. For the lead: rewrite the \fn{docs/note.md} verdict sentence (line 131) so it names the schedule difference, not ``order'', and drops the growth and ``unseen corruption'' generalisations; update the note's header, top verdict and ``what did not run''; state the batch-normalisation and learning-rate confounds. A follow-up, if wanted, is a new pre-registration: a batch-shuffled arm and a constant-rate or early-only arm on seeds 2 to 9 (Gemini estimates about 25 GPU-minutes per 8-run arm, in line with the 3-minute runs in \fn{logs/}), saving checkpoints so fresh noise draws and CIFAR-10-C can be evaluated.
 
 \part{Chapters co-written by Gemini}\label{part:cowritten}
 \IfFileExists{coauthors/gemini/chapters.tex}{\input{coauthors/gemini/chapters}}{\chapter{Gemini's chapters}In preparation.}
