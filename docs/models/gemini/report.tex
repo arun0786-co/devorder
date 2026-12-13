@@ -1,0 +1,204 @@
+\chapter{What this project is, from the ground up}
+\label{ch:gem-report-basics}
+
+\section{Background and question (5 December 2026)}
+
+When a human baby is born, its vision is blurry, low in contrast, and poor at separating colours. Over the first months and years of life, acuity, contrast sensitivity, and colour vision sharpen. Several recent computer vision papers train image-classifying neural networks on a similar sequence: blurry, low-contrast, grayscale images early in training, moving smoothly toward normal clear images later. This training sequence is called a \emph{developmental visual diet}.
+
+The two closest prior papers make strong claims for this diet:
+\begin{itemize}
+\item Lu, Thorat, Cichy, and Kietzmann (\url{https://arxiv.org/abs/2507.03168}, read 5 December 2026 per \texttt{README.md}) trained a supervised ResNet-50 on ImageNet-scale images using fitted human curves for acuity, contrast sensitivity, and colour from newborn to 25 years. They reported higher shape bias on the Geirhos cue-conflict test than a shuffled-in-time control (3 seeds, their Figure S8).
+\item Cai, Lin, Nunna, and Zhang (CVPR 2026, \url{https://arxiv.org/abs/2511.14440}, read 5 December 2026 per \texttt{README.md}) trained mostly self-supervised models with grayscale-to-colour and blur-to-sharp diets against reversed, shuffled, and other baselines. Their \texttt{CombDiet} runs the diet for the first 30\% of epochs and standard training afterward, beating the shuffled version at the end of training.
+\end{itemize}
+
+The \texttt{devorder} repository (\texttt{README.md}, \texttt{docs/plan.md}) tests a narrower question at toy scale on one shared laptop and later one GPU node. It asks two things:
+\begin{enumerate}
+\item \textbf{Order versus dose:} When a network sees the exact same distribution of degraded images, does the \emph{order} (degraded first, clean later) produce any gain over seeing those same degraded images in \emph{shuffled} order? Here \emph{dose} means the total distribution of degradation levels seen over the diet phase, regardless of when each level appears.
+\item \textbf{Persistence:} If any gain appears right after the diet, does it survive once training continues on normal clean images? If it disappears after a few clean epochs, it was a temporary training state, not a lasting inductive bias in the critical-period sense of Achille, Rovere, and Soatto (ICLR 2019, \url{https://arxiv.org/abs/1711.08856}).
+\end{enumerate}
+
+\section{The building blocks explained for a beginner}
+
+Every experiment in \texttt{devorder} uses the following pieces, defined in \texttt{src/devorder/}.
+
+\subsection{Dataset and pixel normalisation}
+The task is \emph{image classification}: given a small colour photograph, the network assigns a score to each of 10 classes. The dataset is CIFAR-10 (\texttt{src/devorder/data.py}), which holds 50{,}000 training images and 10{,}000 test images, each 32 by 32 pixels in 3 colour channels (red, green, blue). The classes are \texttt{airplane}, \texttt{automobile}, \texttt{bird}, \texttt{cat}, \texttt{deer}, \texttt{dog}, \texttt{frog}, \texttt{horse}, \texttt{ship}, and \texttt{truck}. Training updates the network only on the 50{,}000 training images; all accuracy numbers reported in the project come from the 10{,}000 unseen test images.
+
+Raw pixel values are integers from 0 to 255, divided by 255 to lie in $[0, 1]$. Before entering the network, each channel is \emph{normalised} by subtracting the CIFAR-10 training mean $(0.4914, 0.4822, 0.4465)$ and dividing by the standard deviation $(0.2470, 0.2435, 0.2616)$ (\texttt{MEAN} and \texttt{STD} in \texttt{src/devorder/data.py}, applied in \texttt{normalize} in \texttt{src/devorder/train.py}).
+
+\subsection{The neural network and batch normalisation}
+The classifier is \texttt{SmallResNet} (\texttt{src/devorder/model.py}), a small convolutional neural network (CNN). A CNN slides small $3 \times 3$ weight filters over the image to detect local edges, textures, and shapes. A \emph{residual network} (ResNet) groups pairs of convolution layers into blocks that add the block's input directly to its output (a shortcut connection), which makes gradients flow more easily during training. \emph{Pre-activation} means that batch normalisation and the ReLU nonlinearity ($\max(0, x)$) sit before each convolution inside a block, not after.
+
+\texttt{SmallResNet} has an initial $3 \times 3$ stem layer followed by 3 stages of 3 blocks each, with channel widths 32, 64, and 128, then a final batch normalisation, global average pooling, and a 10-way linear classifier. Counting weights directly from \texttt{src/devorder/model.py} gives 1{,}084{,}202 trainable parameters (matching ``about 1.1m parameters'' in \texttt{README.md} and the count in \texttt{docs/journal/journal.tex}). This is tiny compared with a ResNet-50 on ImageNet, and \texttt{docs/plan.md} explicitly places any claim about larger scale out of scope.
+
+One architectural detail matters later for interpreting the results: \emph{batch normalisation} (\texttt{nn.BatchNorm2d}). During training, each batch normalisation layer subtracts the mean and divides by the standard deviation computed across the current mini-batch of images (and spatial positions), then applies learned scale and shift weights. It also keeps exponential moving averages (running statistics) of the mean and variance to use during testing.
+
+\subsection{Training loop, learning rate, and seeds}
+Training proceeds in mini-batches of 256 images (\texttt{bs=256} in \texttt{src/devorder/train.py}). One full pass over 50{,}000 images uses $\lfloor 50000 / 256 \rfloor = 195$ update steps, called one \emph{epoch}. At each step, the code applies random \emph{data augmentation}: padding by 4 pixels with reflection, taking a random $32 \times 32$ crop, and flipping horizontally with probability 0.5 (\texttt{augment} in \texttt{src/devorder/train.py}). It then computes the cross-entropy loss between predicted class scores and true labels, and updates weights using stochastic gradient descent (SGD) with Nesterov momentum 0.9 and weight decay $5 \times 10^{-4}$.
+
+The step size is the \emph{learning rate} (\texttt{cosine\_lr} in \texttt{src/devorder/train.py}). Within each phase of $S$ total steps starting from base rate $\text{lr}_0$, step $s \in \{0, \dots, S-1\}$ uses
+\begin{equation}
+\text{lr}(s) = \frac{1}{2}\,\text{lr}_0 \left(1 + \cos\left(\frac{\pi s}{S}\right)\right).
+\end{equation}
+Every run has two 6-epoch phases (\texttt{e1=6}, \texttt{e2=6}):
+\begin{itemize}
+\item \textbf{Phase 1 (the diet, 6 epochs):} Images are degraded according to one of five schedules, with base learning rate $\text{lr}_1 = 0.1$ decaying to $0$.
+\item \textbf{Phase 2 (clean continuation, 6 epochs):} All images are clean for every schedule, with base learning rate $\text{lr}_2 = 0.05$ decaying to $0$. Evaluation runs at the end of phase 1 (`ce = 0`, meaning 0 clean epochs completed) and after 2, 4, and 6 clean epochs (`ce = 2, 4, 6`).
+\end{itemize}
+
+A \emph{seed} fixes the random number generators (\texttt{torch.manual\_seed(seed)} and a generator \texttt{gen} in \texttt{src/devorder/train.py}). Running two schedules with the same seed gives them identical starting weights. However, because \texttt{shuffled} draws extra random numbers from \texttt{gen} at every phase-1 step while \texttt{developmental} does not, the two schedules diverge in mini-batch order, random crops, and flips from step 0 onward across all 12 epochs (\texttt{src/devorder/train.py}, lines 92--112, as documented in \texttt{docs/journal/journal.tex}). Thus ``paired by seed'' means paired by starting weights, not paired by mini-batch sequence.
+
+\subsection{The degradation model and the five schedules}
+Each image's degradation is controlled by one scalar level $p \in [0, 1]$, where $p=0$ is the ``newborn'' state and $p=1$ is an untouched clean image (\texttt{src/devorder/degrade.py}):
+\begin{align}
+\sigma(p) &= 2.0\,(1 - p) \quad\text{(Gaussian blur standard deviation in pixels)}, \\
+c(p) &= 1.0 - 0.8\,(1 - p) \quad\text{(contrast factor, } 0.2 \text{ at } p=0\text{)}, \\
+s(p) &= p \quad\text{(colour saturation, } 0 \text{ at } p=0\text{, full grayscale)}.
+\end{align}
+Gaussian blur replaces each pixel with a bell-curve-weighted average of neighbouring pixels (radius $\min(\max(1, \lceil 3\sigma \rceil), 15)$). Saturation mixes the RGB image with its luminance grayscale $g$: $g + s(x - g)$. Contrast scales deviations from the scalar mean gray value $m$: $\text{clamp}(m + c(y - m), 0, 1)$. Unlike Lu et al.\ (2025), all three factors move linearly together from one scalar $p$.
+
+Let $t \in [0, 1)$ be the fraction of phase 1 completed at the current step. The five schedules in \texttt{src/devorder/schedules.py} are:
+\begin{itemize}
+\item \textbf{developmental:} $p = t$ for every image in the batch (\texttt{torch.full((n,), t)}). Images start blurry, gray, and low contrast and ramp linearly to clean.
+\item \textbf{reversed:} $p = 1 - t$ for every image in the batch. Images start clean and degrade toward newborn at the end of phase 1.
+\item \textbf{shuffled:} $p \sim \text{Uniform}(0, 1)$ drawn independently for every image in every batch (\texttt{torch.rand(n, generator=gen)}). Because $t$ rises uniformly across phase 1, the marginal distribution of $p$ over phase 1 is also $\text{Uniform}(0, 1)$. A unit test in \texttt{tests/test\_schedules.py} verifies that the quantiles of \texttt{developmental}, \texttt{shuffled}, and \texttt{reversed} match within $0.02$.
+\item \textbf{clean:} $p = 1$ always (ordinary training baseline).
+\item \textbf{late\_only:} $p = 1$ for $t < 0.75$, then a linear ramp from $0$ to $1$ squeezed into $t \in [0.75, 1)$. Its total degradation dose is one quarter of the full ramp (\texttt{tests/test\_schedules.py} verifies mean $1 - p$ is $0.125$ versus $0.5$ for \texttt{developmental}).
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{models/gemini/schedules_lr.png}
+\caption{Left: degradation level $p(t)$ across phase 1 for the five schedules in \texttt{src/devorder/schedules.py}. Right: phase-1 cosine learning rate $\text{lr}(t)$ in \texttt{src/devorder/train.py}. Shaded regions show why schedule order is coupled to step size: \texttt{developmental} puts all heavy degradation ($p < 0.5$) while $\text{lr} \in [0.05, 0.10]$, whereas \texttt{late\_only} applies all its degradation when $\text{lr} \le 0.0146$.}
+\label{fig:gem-schedules-lr}
+\end{figure}
+
+Figure~\ref{fig:gem-schedules-lr} shows a structural property of the training loop that became central in the 12--13 December review: because the learning rate decays by cosine from $0.1$ to $0$, \texttt{developmental} puts all heavy degradation ($p < 0.5$) in the high learning-rate first half ($t < 0.5$, $\text{lr} \ge 0.05$), whereas \texttt{late\_only} applies its entire dose in the last quarter ($t \ge 0.75$), where $\text{lr} \le 0.5 \cdot 0.1 (1 + \cos(0.75\pi)) \approx 0.0146$.
+
+\subsection{Metrics and probe noise}
+At each evaluation point (`ce = 0, 2, 4, 6`), \texttt{evaluate} in \texttt{src/devorder/train.py} records:
+\begin{itemize}
+\item Test accuracy (fraction correct out of 10{,}000) on clean images (\texttt{acc\_clean}) and five corruptions: blur $\sigma=1$ (\texttt{acc\_blur1}), blur $\sigma=2$ (\texttt{acc\_blur2}), contrast $0.3$ (\texttt{acc\_contrast03}), grayscale (\texttt{acc\_gray}), and additive Gaussian pixel noise with standard deviation $0.1$ (\texttt{acc\_noise01}). Crucially, Gaussian noise is in \emph{no} training diet; it is an out-of-diet check. It is generated with a fixed seed (\texttt{Generator().manual\_seed(0)} per 1{,}000-image batch in \texttt{predict} and \texttt{EVAL\_CORRUPTIONS}), so all models are tested on the same 10 copies of a 1{,}000-image noise pattern.
+\item \textbf{Cue-conflict shape bias (\texttt{cc\_shape\_bias}):} Geirhos et al.\ (ICLR 2019, \url{https://arxiv.org/abs/1811.12231}) created style-transfer images that combine the shape of one class with the texture of another (for example, a cat silhouette filled with elephant texture). Seven of Geirhos's 16 classes map to CIFAR-10 (\texttt{airplane}, \texttt{car} to \texttt{automobile}, \texttt{bird}, \texttt{cat}, \texttt{dog}, \texttt{boat} to \texttt{ship}, \texttt{truck}; \texttt{src/devorder/data.py}). Keeping images where both labels are in those 7 classes and differ gives 210 probe images, resized to $32 \times 32$. Restricting the network's choice to those 7 logits (\texttt{restricted\_pred} in \texttt{src/devorder/metrics.py}), shape bias is
+\begin{equation}
+\text{shape bias} = \frac{\text{shape hits}}{\text{shape hits} + \text{texture hits}}.
+\end{equation}
+Images where the network predicts neither the shape class nor the texture class are excluded from the denominator. Across all 42 pilot and noise runs and all four evaluation points, an average of $136.8$ of 210 images are decided (\texttt{docs/journal/journal.tex}). Because the binomial standard error of a proportion $b \approx 0.8$ over $n = 137$ items is $\sqrt{0.8 \cdot 0.2 / 137} \approx 0.034$, a single run's shape bias has roughly $0.03$ sampling noise, and a single pair difference has roughly $\sqrt{2} \cdot 0.034 \approx 0.048$ (written ``about 0.04'' in \texttt{docs/note.md}).
+\item Accuracy over the 7 mapped classes on 70 filled silhouettes (\texttt{acc7\_filled-silhouettes}) and 70 edge drawings (\texttt{acc7\_edges}).
+\end{itemize}
+
+\subsection{Pre-registration, kill criteria, and statistical tests}
+A \emph{pre-registered} hypothesis specifies the test metric, sample size, and decision rule before the test data are collected. This prevents choosing metrics after seeing random fluctuations in the numbers. An \emph{exploratory} result is an unexpected pattern noticed while browsing data; it serves as a lead for a future pre-registered test, not as confirmed evidence. A \emph{kill criterion} is a pre-committed rule for stopping a line of work when the primary effect fails to appear.
+
+To test whether a paired difference across $n$ seeds has positive mean, the project uses two tools in \texttt{scripts/noise\_test.py}:
+\begin{itemize}
+\item A \textbf{one-sided paired t-test}, computing $t = \bar{d} / (s / \sqrt{n})$ where $\bar{d}$ is the mean difference and $s$ is the sample standard deviation across seeds, and finding the probability ($p$-value) of seeing $t$ this large under a true mean of zero.
+\item A \textbf{95\% percentile bootstrap confidence interval}, drawing $n$ differences with replacement 10{,}000 times and taking the 2.5th to 97.5th percentiles of the resampled means. If that interval lies entirely above zero and $p < 0.05$, the directional test passes.
+\end{itemize}
+
+\chapter{Chronological record of findings and judgement}
+\label{ch:gem-report-history}
+
+\section{5--6 December 2026: Pilot setup, stop on the order question, and the noise lead}
+
+On 5 December 2026 (\texttt{docs/plan.md}, commit \texttt{fd277ef}), the lead pre-registered three hypotheses and a kill criterion:
+\begin{itemize}
+\item \textbf{h1 (order):} With the degradation distribution matched, \texttt{developmental} achieves higher cue-conflict shape bias and higher accuracy under blur, low contrast, and grayscale than \texttt{shuffled}.
+\item \textbf{h2 (persistence):} Any h1 advantage survives phase 2 (6 clean epochs).
+\item \textbf{h3 (dose and timing):} \texttt{late\_only} (one quarter of the dose at the end of phase 1) does not reproduce the developmental effect, and \texttt{reversed} performs worse than \texttt{shuffled}.
+\item \textbf{Kill criterion:} If \texttt{developmental} minus \texttt{shuffled} paired by seed is within seed noise on shape bias and on blur, contrast, and grayscale accuracy (at 2 seeds, differences do not share a sign or are smaller than the seed-to-seed spread of \texttt{shuffled}), stop and write a replication note.
+\end{itemize}
+
+After \texttt{scripts/time\_step.py} showed CPU training took about 1.3 s per step (8 to 10 hours for 10 runs of 12 epochs, \texttt{docs/results.md}) and a 512-image CPU smoke check passed (\texttt{results/smoke/developmental\_s0.json}), all 10 pilot runs (5 schedules $\times$ 2 seeds, 0 and 1) ran on Apple MPS on 5 December 2026. Unit tests (\texttt{pytest}, 18 tests) passed on CPU and later on the Ada cluster (\texttt{docs/journal/journal.tex}).
+
+\begin{table}[htbp]
+\centering
+\caption{Pilot results on MPS (seeds 0 and 1, from \texttt{results/pilot\_summary.md} and \texttt{docs/results.md}). Values are paired differences (\texttt{developmental} minus \texttt{shuffled}) for seed 0 and seed 1.}
+\label{tab:gem-pilot}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Metric & End of diet (\texttt{ce = 0}) & After 6 clean epochs (\texttt{ce = 6}) \\
+\midrule
+Cue-conflict shape bias & $+0.028,\; +0.001$ & $-0.044,\; -0.004$ \\
+Clean accuracy & $-0.007,\; -0.018$ & $-0.017,\; -0.012$ \\
+Blur $\sigma=2$ accuracy & $-0.307,\; -0.304$ & $+0.009,\; +0.018$ \\
+Contrast $0.3$ accuracy & $-0.277,\; -0.262$ & $-0.123,\; -0.092$ \\
+Grayscale accuracy & $+0.006,\; -0.010$ & $-0.019,\; -0.025$ \\
+Gaussian noise $0.1$ (exploratory) & $+0.006,\; -0.021$ & $+0.089,\; +0.112$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:gem-pilot} summarises the pilot result. Three facts stand out:
+\begin{enumerate}
+\item \textbf{h1 and h2 were not supported, and the kill criterion triggered.} Shape bias differences were within probe noise at every checkpoint and flipped sign across seeds at \texttt{ce = 2} ($+0.051, -0.014$) and \texttt{ce = 4} ($+0.031, -0.061$) (\texttt{results/pilot\_summary.md}). Right after phase 1 (\texttt{ce = 0}), \texttt{developmental} was roughly 31 points worse than \texttt{shuffled} on blur $\sigma=2$ and 27 points worse on contrast $0.3$. The likely reason noted in \texttt{docs/results.md} is \emph{recency}: \texttt{developmental} finishes phase 1 on clean images, whereas \texttt{shuffled} keeps seeing heavy blur and low contrast up to the last phase-1 step. After 6 clean epochs, blur accuracy equalised ($+0.009, +0.018$), while contrast $0.3$ remained negative in both seeds ($-0.123, -0.092$).
+\item \textbf{h3 (`late\_only` and `reversed`):} Right after phase 1 (\texttt{ce = 0}), \texttt{late\_only} (only 25\% of the dose, given late) matched \texttt{developmental} on shape bias ($0.830$ vs $0.812$, compared with $0.715$ for \texttt{clean}) and came within roughly $0.06$ on the corruption accuracies (\texttt{docs/note.md}). By \texttt{ce = 6}, \texttt{late\_only} returned to \texttt{clean} on every metric (clean accuracy $0.887$ vs $0.890$; shape bias $0.753$ vs $0.776$). \texttt{reversed} ended phase 1 near chance (clean accuracy $0.134$, shape bias $0.517$) because it ends on $p=0$ newborn images, and recovered by \texttt{ce = 6} (clean accuracy $0.883$, shape bias $0.777$, within probe noise of \texttt{shuffled} $0.813$).
+\item \textbf{The unplanned noise lead:} On Gaussian noise $\sigma=0.1$ (absent from all training diets), \texttt{developmental} beat \texttt{shuffled} at \texttt{ce = 6} by $+0.089$ and $+0.112$ (mean $0.608$ vs $0.508$, with \texttt{late\_only} at $0.387$ and \texttt{clean} at $0.363$; \texttt{docs/results.md}). Because this was noticed after the fact among many metrics on 2 seeds, the 6 December replication note (\texttt{docs/note.md}) stopped the project and marked the noise gap as a lead only.
+\end{enumerate}
+
+\section{12 December 2026: Pre-registered test of the noise lead (hn)}
+
+On 12 December 2026 (\texttt{docs/plan.md} addendum, commit \texttt{64cb46c}), the lead revived the repository for a single pre-registered test without reopening h1 to h3:
+\begin{itemize}
+\item \textbf{Hypothesis hn:} At \texttt{ce = 6}, \texttt{acc\_noise01} of \texttt{developmental} minus \texttt{shuffled}, paired by seed over 8 fresh seeds (seeds 2 to 9, excluding pilot seeds 0 and 1), is above zero.
+\item \textbf{Decision rule:} Supported if mean paired difference $> 0$, one-sided paired $t$-test $p < 0.05$, and 95\% bootstrap CI (10{,}000 resamples) excludes zero.
+\item \textbf{Runs:} \texttt{developmental}, \texttt{shuffled}, \texttt{late\_only}, and \texttt{clean} (last two for description only; \texttt{reversed} was not run) on NVIDIA RTX 2080 Ti GPUs via CUDA (Ada array job 127555, 32 runs total, about 3 min each, no failures; \texttt{docs/journal/journal.tex}).
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\caption{Eight-seed CUDA results at \texttt{ce = 6} (seeds 2 to 9). Top: pre-registered primary test (\texttt{results/noise\_test.txt}). Bottom: exploratory means across all 4 tested schedules (\texttt{docs/note.md} addendum and \texttt{results/noise/*.json} for silhouettes and edges).}
+\label{tab:gem-noise}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Metric at \texttt{ce = 6} & \texttt{developmental} & \texttt{shuffled} & \texttt{late\_only} & \texttt{clean} & \texttt{dev} minus \texttt{shuf} \\
+\midrule
+Gaussian noise $0.1$ (\textbf{hn}) & 0.583 & 0.529 & 0.355 & 0.322 & $+0.054$ (8/8 $> 0$, $p=0.0002$) \\
+\midrule
+Clean accuracy (expl.) & 0.864 & 0.872 & 0.888 & 0.888 & $-0.008$ (2/8 $> 0$) \\
+Blur $\sigma=1$ (expl.) & 0.470 & 0.490 & 0.330 & 0.300 & $-0.020$ (3/8 $> 0$) \\
+Blur $\sigma=2$ (expl.) & 0.241 & 0.231 & 0.163 & 0.156 & $+0.009$ (6/8 $> 0$) \\
+Contrast $0.3$ (expl.) & 0.575 & 0.675 & 0.656 & 0.648 & $-0.100$ (0/8 $> 0$) \\
+Grayscale (expl.) & 0.809 & 0.819 & 0.842 & 0.839 & $-0.010$ (2/8 $> 0$) \\
+Cue-conflict shape bias (expl.) & 0.803 & 0.783 & 0.741 & 0.748 & $+0.019$ (6/8 $> 0$) \\
+Silhouettes 7-class (expl.) & 0.371 & 0.350 & 0.293 & 0.307 & $+0.021$ (5/8 $> 0$) \\
+Edges 7-class (expl.) & 0.504 & 0.507 & 0.518 & 0.507 & $-0.004$ (4/8 $> 0$) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{models/gemini/noise_results.png}
+\caption{Eight-seed CUDA results (\texttt{results/noise/*.json}). Left: mean \texttt{acc\_noise01} across the clean continuation phase, showing full-dose diets roughly 21 to 26 points above \texttt{clean} while \texttt{late\_only} decays back toward \texttt{clean}. Right: per-seed \texttt{developmental} minus \texttt{shuffled} differences at \texttt{ce = 6} for \texttt{acc\_noise01} (all 8 positive, $+0.011$ to $+0.090$) and exploratory \texttt{acc\_contrast03} (all 8 negative, $-0.141$ to $-0.067$).}
+\label{fig:gem-noise-results}
+\end{figure}
+
+As shown in Table~\ref{tab:gem-noise} and Figure~\ref{fig:gem-noise-results}, \textbf{hn is supported} (\texttt{results/noise\_test.txt}):
+\begin{itemize}
+\item Per-seed differences on \texttt{acc\_noise01} at \texttt{ce = 6} for seeds 2 to 9 are $+0.063, +0.049, +0.049, +0.073, +0.090, +0.065, +0.035, +0.011$.
+\item Mean difference is $+0.054$ (exact $0.0542$, SD $0.0239$), $t = 6.41$ ($\text{df}=7$), one-sided $p = 0.00018$ (printed as $0.0002$), 95\% bootstrap CI $[+0.038, +0.069]$.
+\item Both full-dose diets retain large gains over \texttt{clean} ($0.583$ and $0.529$ vs $0.322$), whereas \texttt{late\_only} ($0.355$) ends close to \texttt{clean}.
+\item On the other side of the ledger, \texttt{developmental} loses $10.0$ percentage points to \texttt{shuffled} on contrast $0.3$ in all 8 seeds ($-0.067$ to $-0.141$, computed from \texttt{results/noise/*.json}), and \texttt{developmental} shows no clear shape-bias advantage ($+0.019$, SD $0.030$, two-sided $t = 1.83$, $p = 0.11$, computed from \texttt{results/noise/*.json}).
+\end{itemize}
+
+\section{13 December 2026: Council review (\texttt{journal-r1}) and assessment of what is solid versus weak}
+
+After the 12 December results were written into \texttt{docs/note.md} and \texttt{docs/journal/journal.tex}, a review round (\texttt{context/council/20261212-234245-journal-r1/}) audited the code, statistics, and claims. Here is my assessment of where the project stands today.
+
+\subsection{What is solid}
+\begin{enumerate}
+\item \textbf{Statistical execution of hn:} \texttt{scripts/noise\_test.py} implements the pre-registered rule faithfully on fresh seeds (2 to 9) and produces a clear, reproducible positive result ($+0.054$, 8/8 seeds, $p=0.0002$). All 32 JSON files in \texttt{results/noise/} ran on CUDA with zero failures.
+\item \textbf{Failure of h1 on this setup:} Across both the 2-seed pilot and the 8-seed follow-up, the developmental schedule gives no meaningful gain over \texttt{shuffled} on cue-conflict shape bias ($+0.019$, $p=0.11$), grayscale ($-0.010$), or blur $\sigma=1$ ($-0.020$), and is substantially worse on low contrast ($-0.100$ in 8/8 seeds).
+\item \textbf{Trade-off between noise and contrast:} The 8-seed data clearly show that the \texttt{developmental} schedule produces higher accuracy on Gaussian noise $0.1$ ($+0.054$) and lower accuracy on contrast $0.3$ ($-0.100$) relative to \texttt{shuffled}, with 8/8 consistency in both directions.
+\end{enumerate}
+
+\subsection{What is weak or confounded}
+\begin{enumerate}
+\item \textbf{Batch-homogeneity / BatchNorm confound (untested):} In \texttt{src/devorder/schedules.py}, \texttt{developmental} assigns the exact same level $p = t$ to every image in a mini-batch (\texttt{torch.full((n,), t)}), whereas \texttt{shuffled} mixes independent $p \sim \text{Uniform}(0,1)$ levels within every batch (\texttt{torch.rand}). Because \texttt{SmallResNet} uses \texttt{BatchNorm2d}, early developmental batches contain uniformly low-contrast, blurred images (at $p=0$, contrast $0.2$ reduces pixel variance by a factor of $25$), so batch normalisation rescales those batches aggressively. In \texttt{shuffled} batches, low-contrast images share batch statistics with high-contrast images, forcing the network weights to handle varying contrast directly. Even though both schedules end with 6 clean epochs that refresh BatchNorm running statistics, the learned filter weights can diverge. Therefore, the experiment compares ``ramp + homogeneous batches'' against ``shuffled + mixed batches''; it does not isolate temporal order.
+\item \textbf{Learning-rate confound (untested):} Under the phase-1 cosine schedule (\texttt{src/devorder/train.py}), \texttt{developmental} concentrates all heavy degradation ($p < 0.5$) in the first half of phase 1 when $\text{lr} \in [0.05, 0.10]$, whereas \texttt{shuffled} spreads half of $p < 0.5$ into the second half when $\text{lr} \in [0, 0.05]$ (Figure~\ref{fig:gem-schedules-lr}). Heavy blur and low contrast at large learning rates can push early convolutional layers toward low-pass spatial filters, which attenuate high-frequency Gaussian noise while hurting fine contrast and clean accuracy.
+\item \textbf{Learning-rate confound in \texttt{late\_only}:} Attributing the 21--26 point noise jump over \texttt{clean} solely to ``dose'' ignores that \texttt{late\_only} applies its 25\% dose only at $t \ge 0.75$, where $\text{lr} \le 0.0146$ (nearly 7 times smaller than the starting rate of $0.10$).
+\item \textbf{Unverified growth during clean training:} Claiming the noise advantage ``grows during later clean training'' relies on exploratory means ($+0.012, +0.024, +0.051, +0.054$ at \texttt{ce = 0, 2, 4, 6}). As verified in \texttt{results/noise/*.json}, individual seed differences at \texttt{ce = 2} swing wildly from $-0.166$ to $+0.159$ (only 5/8 positive) because the phase-2 learning rate is still high ($0.025$ at halfway), and the mean hardly moves from \texttt{ce = 4} ($+0.051$, 6/8 positive) to \texttt{ce = 6} ($+0.054$, 8/8 positive). No test was run on intermediate checkpoints.
+\item \textbf{Single out-of-diet corruption and fixed noise draw:} Only one noise level ($\sigma = 0.1$) on one fixed noise draw (10 copies of a 1{,}000-image pattern from seed 0) was tested. Because \texttt{src/devorder/train.py} saves no model checkpoints, neither a fresh noise seed nor other unseen corruptions (such as CIFAR-10-C) can be checked without retraining.
+\item \textbf{Internal contradictions in \texttt{docs/note.md}:} While the lead updated \texttt{docs/journal/journal.tex} after the 13 December council round, \texttt{docs/note.md} still carries the 6 December header (``all numbers are pilot numbers''), top verdict (``the project stops here''), and ``what did not run'' list alongside the 12 December addendum, and line 131 of \texttt{docs/note.md} still attributes the noise gain to ``developmental order''.
+\end{enumerate}

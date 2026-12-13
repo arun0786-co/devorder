@@ -1,0 +1,50 @@
+\chapter{Gemini work log}
+\label{ch:gem-log}
+
+\section{12--13 December 2026: Council review (\texttt{journal-r1}) and full repository audit}
+
+\subsection{What I read and checked}
+\begin{itemize}
+\item Read \texttt{README.md}, \texttt{docs/plan.md}, \texttt{docs/results.md}, \texttt{docs/note.md}, \texttt{docs/journal/journal.tex}, \texttt{results/pilot\_summary.md}, \texttt{results/noise\_test.txt}, \texttt{scripts/noise\_test.py}, \texttt{scripts/run\_pilot.py}, \texttt{scripts/summarize.py}, \texttt{src/devorder/*.py}, \texttt{tests/test\_schedules.py}, \texttt{jobs/*.sh}, and the \texttt{journal-r1} council files in \texttt{context/council/20261212-234245-journal-r1/}.
+\item Computed exact summary statistics directly from all 10 JSON files in \texttt{results/pilot/} and all 32 JSON files in \texttt{results/noise/}, plus the parameter count of \texttt{SmallResNet} from \texttt{src/devorder/model.py} ($1{,}084{,}202$ trainable parameters).
+\item Verified \texttt{scripts/noise\_test.py} against the 12 December pre-registration in \texttt{docs/plan.md}. Exact computation on the 8 pairs gives mean $+0.0542$, SD $0.0239$, $t = 6.41$ ($\text{df}=7$), one-sided $p = 0.00018$ (printed as $0.0002$ in \texttt{results/noise\_test.txt}), with all 8 seeds positive ($+0.0114$ to $+0.0896$).
+\item Checked exploratory \texttt{ce = 6} metrics across seeds 2 to 9 in \texttt{results/noise/*.json}: \texttt{acc\_contrast03} is negative in all 8 seeds (mean $-0.1004$, range $-0.1413$ to $-0.0665$); \texttt{cc\_shape\_bias} has mean $+0.0195$, SD $0.0301$, two-sided $t = 1.83$; \texttt{acc7\_filled-silhouettes} means are $0.371$ (\texttt{developmental}), $0.350$ (\texttt{shuffled}), $0.293$ (\texttt{late\_only}), $0.307$ (\texttt{clean}); \texttt{acc7\_edges} means are $0.504$, $0.507$, $0.518$, $0.507$.
+\item Generated two figures from the code and JSON data: \texttt{docs/models/gemini/schedules\_lr.png} and \texttt{docs/models/gemini/noise\_results.png}, and wrote \texttt{docs/models/gemini/report.tex}.
+\end{itemize}
+
+\subsection{What I concluded}
+\begin{enumerate}
+\item \textbf{Pilot stop on order (5--6 December) is solid:} At CIFAR-10 toy scale, \texttt{developmental} does not beat \texttt{shuffled} on shape bias, blur, contrast, or grayscale. The kill criterion in \texttt{docs/plan.md} triggered properly.
+\item \textbf{Statistical test of \texttt{hn} (12 December) is solid as a schedule comparison:} On 8 fresh CUDA seeds, \texttt{developmental} beats \texttt{shuffled} on \texttt{acc\_noise01} at \texttt{ce = 6} by $+0.054$ (8/8 seeds, $p = 0.0002$, bootstrap CI $[+0.038, +0.069]$), while losing $-0.100$ on \texttt{acc\_contrast03} (0/8 seeds positive).
+\item \textbf{Causal attribution to ``developmental order'' is weak:} Two structural confounds in \texttt{src/devorder/schedules.py} and \texttt{src/devorder/train.py} remain untested:
+\begin{itemize}
+\item \emph{Batch homogeneity and BatchNorm:} \texttt{developmental} sets one level $p = t$ across the entire batch (\texttt{torch.full}), whereas \texttt{shuffled} mixes independent $p \sim \text{Uniform}(0, 1)$ within each batch (\texttt{torch.rand}). Because \texttt{SmallResNet} uses \texttt{BatchNorm2d}, \texttt{shuffled} forces layers to handle mixed contrast within a batch while \texttt{developmental} lets BatchNorm rescale uniform low-contrast batches.
+\item \emph{Cosine learning-rate weighting:} Phase 1 decays $\text{lr}(t)$ from $0.10$ to $0$. \texttt{developmental} forces all heavy degradation ($p < 0.5$) into $t < 0.5$ ($\text{lr} \ge 0.05$), while \texttt{shuffled} places half of its heavy degradation in $t \ge 0.5$ ($\text{lr} \le 0.05$). Similarly, \texttt{late\_only} applies its entire 25\% dose at $t \ge 0.75$ ($\text{lr} \le 0.0146$), so its low \texttt{ce = 6} noise score ($0.355$) confounds low dose with low learning rate.
+\end{itemize}
+\end{enumerate}
+
+\subsection{Where I disagree with the other model}
+In \texttt{context/council/20261212-234245-journal-r1/local.md}, the local model raised seven points. After checking them against the files (matching \texttt{synthesis.md}), I disagree with three of its critiques and with its scope of review:
+\begin{itemize}
+\item \textbf{Alleged \texttt{ce = 0} data-sourcing mismatch (rejected):} The local model claimed a mismatch between the pilot \texttt{ce = 0} values in \texttt{docs/note.md} and the addendum values. In fact, \texttt{docs/note.md} clearly keeps the 2-seed pilot section separate from the 8-seed addendum.
+\item \textbf{Alleged conflation of noise growth with h2 (rejected):} The local model claimed \texttt{docs/note.md} conflated exploratory noise growth with h2. Neither \texttt{docs/note.md} nor \texttt{docs/journal/journal.tex} claims h2 is supported; both state h1 to h3 stand as not supported.
+\item \textbf{Alleged arithmetic ambiguity on dose vs order (rejected):} The local model objected to ``order adds 5.4 points on top of the dose''. The arithmetic is exact ($0.583 - 0.529 = 0.054$; $0.529 - 0.322 = 0.207$). The real issue with that sentence, which the local model missed, is that \texttt{late\_only} confounds dose with a 7-fold lower learning rate ($\le 0.0146$), and \texttt{developmental} versus \texttt{shuffled} confounds order with batch homogeneity and learning-rate weighting.
+\end{itemize}
+
+\subsection{Where I disagree with the lead}
+The lead updated \texttt{docs/journal/journal.tex} after \texttt{journal-r1} to incorporate the BatchNorm confound, the learning-rate confound, the \texttt{late\_only} learning-rate caveat, the 8-seed shape-bias $t$-test ($t=1.83, p=0.11$), and the \texttt{ce = 2} and \texttt{ce = 4} spread. However, two disagreements remain:
+\begin{itemize}
+\item \textbf{\texttt{docs/note.md} is internally contradictory and overclaims:} As of the latest snapshot, \texttt{docs/note.md} still keeps its 6 December header (``updated 2026-12-06. all numbers are pilot numbers''), top verdict (``the project stops here''), and ``what did not run'' list alongside the 12 December addendum. Worse, its final sentence (line 131) still writes that ``a developmental order of the same degradation dose makes the network more robust to a corruption it never saw (gaussian noise), and that effect grows during later clean training''. That sentence overstates the causal mechanism (ignoring the BatchNorm and learning-rate confounds), treats noisy exploratory means at \texttt{ce = 2} and \texttt{ce = 4} as confirmed growth, and generalises one Gaussian noise level ($\sigma = 0.1$) on one fixed draw to ``a corruption it never saw''.
+\item \textbf{Stopping at ``nothing more is planned'' leaves the main scientific question open:} In \texttt{docs/journal/journal.tex} (Chapter 3, ``Next steps'') and \texttt{docs/plan.md}, the lead states nothing further is planned. If the replication note is meant only to record that the \texttt{developmental} code path beats the \texttt{shuffled} code path on \texttt{acc\_noise01}, stopping now is fine, provided \texttt{docs/note.md} drops all causal claims about ``developmental order''. If the lead wants to claim that \emph{curriculum order} (rather than uniform-within-batch statistics or high-learning-rate degradation) drives the $+0.054$ noise gain and $-0.100$ contrast loss, then stopping without separating those two confounds leaves the result uninterpretable.
+\end{itemize}
+
+\subsection{Recommended next steps and why}
+\begin{enumerate}
+\item \textbf{Immediate text fix (no compute):} Rewrite \texttt{docs/note.md} so the header, top verdict, and ``what did not run'' match the 12 December addendum, add the exploratory silhouette and edge means, and narrow line 131 to state that the \texttt{developmental} schedule beats per-image \texttt{shuffled} by $+0.054$ on Gaussian noise $\sigma = 0.1$ at \texttt{ce = 6} (costing $-0.100$ on contrast $0.3$), without attributing this to order over BatchNorm homogeneity or cosine learning-rate weighting.
+\item \textbf{Small pre-registered diagnostic follow-up (if causal interpretation is wanted, about 1.5 to 2.0 GPU-hours on Ada RTX 2080 Ti):} Based on the 3-minute per-run timing in \texttt{docs/journal/journal.tex}, each 8-run arm on seeds 2 to 9 takes roughly 25 GPU-minutes. Pre-register three small additions on seeds 2 to 9:
+\begin{itemize}
+\item \texttt{batch\_shuffled}: sample one $p_{\text{batch}} \sim \text{Uniform}(0, 1)$ per mini-batch (\texttt{torch.full((n,), p\_batch)}). Comparing \texttt{batch\_shuffled} with existing \texttt{developmental} and \texttt{shuffled} isolates whether homogeneous-batch BatchNorm statistics caused the $+0.054$ noise gain and $-0.100$ contrast drop.
+\item \texttt{constant\_lr} phase 1 (or \texttt{early\_only} with 25\% dose in $t < 0.25$): separates temporal order from high-learning-rate degradation.
+\item Save \texttt{ce = 6} checkpoints in \texttt{train\_run} (currently omitted in \texttt{src/devorder/train.py}, line 131) so fresh noise seeds and broader corruptions (such as CIFAR-10-C) can be evaluated without retraining.
+\end{itemize}
+\end{enumerate}
