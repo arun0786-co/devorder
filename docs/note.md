@@ -1,10 +1,10 @@
 # developmental order vs dose vs persistence: a small replication note
 
-updated 2026-12-06. all numbers are pilot numbers: 2 seeds, 6 + 6 epochs, cifar-10 at 32 px, a 1.1m-parameter resnet. no new runs were made for this note; everything comes from results/pilot/ and results/pilot_summary.md (see docs/results.md for what ran).
+updated 2026-12-06; the addendum at the end (2026-12-12) adds a pre-registered 8-seed test whose numbers are not pilot numbers. the sections before it use pilot numbers: 2 seeds, 6 + 6 epochs, cifar-10 at 32 px, a 1.1m-parameter resnet. no new runs were made for this note; everything comes from results/pilot/ and results/pilot_summary.md (see docs/results.md for what ran).
 
 ## verdict
 
-at this scale, training on images that go from degraded to clean (developmental order) gives no gain over the same degradation dose in shuffled order. the kill criterion in docs/plan.md triggered and the project stops here. right after the diet, a quarter of the dose given late (late_only) gives about the same numbers as the full ramp, and after 6 clean epochs late_only is back to clean. one unplanned metric, accuracy under gaussian noise, favours developmental over shuffled after the clean phase; it is a lead only.
+at this scale, training on images that go from degraded to clean (developmental order) gives no gain over the same degradation dose in shuffled order. the kill criterion in docs/plan.md triggered and the project stops here. right after the diet, a quarter of the dose given late (late_only) gives about the same numbers as the full ramp, and after 6 clean epochs late_only is back to clean. one unplanned metric, accuracy under gaussian noise, favours developmental over shuffled after the clean phase. (2026-12-12: a pre-registered 8-seed test of that lead was supported, see the addendum; the project's original question, shape bias, stays negative.)
 
 ## question
 
@@ -101,7 +101,7 @@ this comparison was not planned, it is one of many metrics looked at, and it res
 ## what did not run
 
 - more than 2 seeds, longer training, any other dataset or model size.
-- a planned test of the noise lead.
+- a planned test of the noise lead (run on 2026-12-12, see the addendum).
 - self-supervised training, temporal continuity, or lu et al.'s fitted curves (out of scope in docs/plan.md).
 
 ## addendum 2026-12-12: the noise lead, tested on 8 new seeds
@@ -124,8 +124,9 @@ the rest of the picture, after 6 clean epochs, means over the same 8 seeds (expl
 
 what this says:
 
-- most of the noise robustness comes from the dose, not the order: both full-dose diets are 21 to 26 points above clean training under noise, and late_only (a quarter of the dose) adds 3. the order adds 5.4 points on top of the dose.
+- both full-dose diets are 21 to 26 points above clean training under noise, and late_only (a quarter of the dose) adds 3. late_only gets its dose only at low learning rates (at or below 0.0146), so it is not a clean dose control, and the split into dose and order is a reading, not a test. the order adds 5.4 points on top of the shuffled diet.
 - the order is not a free gain. the developmental network is 10 points worse than shuffled under low contrast in every seed, which repeats the pilot's -0.11, and slightly worse on clean, gray and mild blur. one reading, not tested: shuffled keeps seeing low-contrast images until the end of the diet, the ramp stops seeing them early.
-- shape bias leans toward developmental (+0.019, 6 of 8) but stays within the probe noise of about 0.04 for one pair. h1 stays not supported.
+- shape bias leans toward developmental (+0.019, 6 of 8), not significant across the 8 seeds (t = 1.83, two-sided p = 0.11; not pre-registered). h1 stays not supported.
+- silhouette and edge accuracy at clean epoch 6 (developmental / shuffled / late_only / clean): silhouettes 0.371 / 0.350 / 0.293 / 0.307, edges 0.504 / 0.507 / 0.518 / 0.507.
 
-so the replication note's verdict changes in one place: at this scale, a developmental order of the same degradation dose makes the network more robust to a corruption it never saw (gaussian noise), and that effect grows during later clean training. it costs robustness to low contrast. whether it holds at larger scale, for other unseen corruptions (cifar-10-c) or with lu et al.'s fitted curves was not run.
+so the replication note's verdict changes in one place: at this scale, a developmental order of the same degradation dose made the network more robust to gaussian noise, the one out-of-diet corruption tested (+5.4 points, per seed +1.1 to +9.0). whether the gain grows during later clean training was not tested in this design. (wording corrected 2026-12-13 after the journal's council round.) it costs robustness to low contrast. whether it holds at larger scale, for other unseen corruptions (cifar-10-c) or with lu et al.'s fitted curves was not run.
