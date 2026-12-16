@@ -2,7 +2,7 @@
 
 ## verdict
 
-at toy scale (cifar-10, 32 px, a 1.1m-parameter resnet, 2 seeds, pilot only), developmental order gives no gain over the same degradation dose in shuffled order. the kill criterion triggered and the project stops. developmental minus dose-matched shuffled shape bias is within probe noise (+0.028, +0.001 right after the diet; -0.044, -0.004 after 6 clean epochs), and developmental is worse under blur and low contrast right after the diet. a quarter of the dose given late (late_only) matches the full ramp right after the diet and is back to clean after 6 clean epochs. one unplanned metric (gaussian noise accuracy after the clean phase, +0.089, +0.112 over shuffled) is a lead only. the write-up is docs/note.md.
+at toy scale (cifar-10, 32 px, a 1.1m-parameter resnet, 2 seeds, pilot only), developmental order gives no gain over the same degradation dose in shuffled order. the kill criterion triggered and the project stops. developmental minus dose-matched shuffled shape bias is within probe noise (+0.028, +0.001 right after the diet; -0.044, -0.004 after 6 clean epochs), and developmental is worse under blur and low contrast right after the diet. a quarter of the dose given late (late_only) matches the full ramp right after the diet and is back to clean after 6 clean epochs. one unplanned pilot metric, accuracy under gaussian noise after the clean phase, was then tested on 8 new seeds with a plan written before the runs (2026-12-12): developmental minus shuffled is +0.054, positive in all 8 seeds (one-sided paired t p = 0.0002), but developmental is also 0.100 worse under low contrast in every seed. see the addendum in docs/note.md. the write-up is docs/note.md.
 
 a small replication note: when a network is trained on blurry, low-contrast, grayscale images that sharpen over training ("developmental order"), is the benefit from the order, or just from the amount of degradation it saw? and does it last once training goes on with clean images?
 
@@ -69,6 +69,15 @@ run_pilot uses mps when available. on the shared mac it must run under the heavy
 - docs/plan.md: hypotheses, kill criterion, scope.
 - docs/results.md: what ran and what did not.
 - docs/note.md: the replication note (question, prior work, setup, results, limits, verdict).
+
+## open problems
+
+anyone is welcome to pick these up; the code runs on a laptop or one small gpu.
+
+- the noise result (+0.054 under gaussian noise, 8 of 8 seeds) is at 32 px with a 1.1m-parameter resnet. does it hold at imagenet scale, where cai et al. and lu et al. ran?
+- why does the developmental ramp cost 0.100 under low contrast in every seed? one untested reading is that the ramp stops showing low-contrast images early while the shuffled diet keeps showing them.
+- late_only gets its dose only at low learning rates, so it is not a clean dose control. a dose control at matched learning rate would separate order from dose properly.
+- self-supervised training (cai et al.'s main setting) was not run.
 
 ## status
 
